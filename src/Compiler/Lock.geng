@@ -42,6 +42,7 @@ much as a chosen one's.
 @docs Lock, Entry, Origin, fileName, empty, decode, encode, find
 -}
 
+import Char
 import Compiler.PackageName as PackageName exposing (PackageName)
 import FileSystem.Path as Path exposing (Path)
 import SemanticVersion exposing (SemanticVersion)
@@ -173,7 +174,7 @@ entryDecoder =
         |> Decode.andMap (Decode.field "name" (fromString "a package identifier" PackageName.fromString))
         |> Decode.andMap (Decode.field "version" (fromString "a version" SemanticVersion.fromString))
         |> Decode.andMap (Decode.optionalField "repository" Decode.string)
-        |> Decode.andMap (Decode.optionalField "commit" Decode.string)
+        |> Decode.andMap (Decode.optionalField "commit" (fromString "a commit, 40 or 64 hexadecimal digits" commitOf))
         |> Decode.andMap (Decode.optionalField "path" Decode.string)
         |> Decode.andMap (Decode.optionalField "pinned" Decode.bool)
 
@@ -190,6 +191,19 @@ onlyKeys allowed =
                     Nothing ->
                         Decode.succeed {}
             )
+
+
+{-| A commit as git names one, SHA-1's 40 lowercase hexadecimal digits or
+SHA-256's 64: a lock's commit becomes a directory in the cache and an argument
+to git, so anything else, `../x` or `-c`, is refused where it is read (a
+security review's T6). -}
+commitOf : String -> Maybe String
+commitOf text =
+    if (String.count text == 40 || String.count text == 64) && String.all (\c -> Char.isDigit c || (c >= 'a' && c <= 'f')) text then
+        Just text
+
+    else
+        Nothing
 
 
 fromString : String -> (String -> Maybe a) -> Decoder a
