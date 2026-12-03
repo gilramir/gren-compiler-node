@@ -119,6 +119,12 @@ application's own `src/Ext/*.c` needs, as a package's is (geng-lang D890, D891).
 Windows a `gui` program is linked for the GUI subsystem, so that no console
 opens beside it (Dnene37); elsewhere it is not read. Only a `native`
 application may have any of them.
+
+`allowNewer` is its `allow-newer`: the packages whose `geng` range's upper
+bound the application overrules, because its author has checked that they
+build with a later compiler than their authors said. A package's lower bound
+still holds. Only an application may say it, since it is the one whose build
+is tested (geng-lang `releasing.md` §RL13.2).
 -}
 type alias AppOutline =
     { runtime : Runtime
@@ -132,6 +138,7 @@ type alias AppOutline =
     , libraries : Array String
     , subsystem : String
     , gengVersion : SemanticVersionRange
+    , allowNewer : Array PackageName
     , dependencies : Dict String SemanticVersionRange
     , sources : Dict String Source
     }
@@ -339,6 +346,7 @@ appDecoder =
             , libraries = native.libraries
             , subsystem = Maybe.withDefault "console" native.subsystem
             , gengVersion = application.gengVersion
+            , allowNewer = application.allowNewer
             , dependencies = dependencies
             , sources = sources
             }
@@ -444,10 +452,10 @@ nameDecoder what =
             )
 
 
-applicationTableDecoder : Decoder { runtime : Runtime, target : String, sourceDirectories : Array Path, erlangLibraries : Array Path, name : Maybe String, version : Maybe SemanticVersion, supervisor : Maybe String, gengVersion : SemanticVersionRange }
+applicationTableDecoder : Decoder { runtime : Runtime, target : String, sourceDirectories : Array Path, erlangLibraries : Array Path, name : Maybe String, version : Maybe SemanticVersion, supervisor : Maybe String, gengVersion : SemanticVersionRange, allowNewer : Array PackageName }
 applicationTableDecoder =
     Decode.succeed
-        (\{} gengVersion runtime target sourceDirectories erlangLibraries name version supervisor ->
+        (\{} gengVersion runtime target sourceDirectories erlangLibraries name version supervisor allowNewer ->
             { runtime = runtime
             , target = Maybe.withDefault "js" target
             , sourceDirectories = Maybe.withDefault [ Path.fromPosixString "src" ] sourceDirectories
@@ -456,9 +464,10 @@ applicationTableDecoder =
             , version = version
             , supervisor = supervisor
             , gengVersion = gengVersion
+            , allowNewer = Maybe.withDefault [] allowNewer
             }
         )
-        |> Decode.andMap (onlyKeys [ "geng", "runtime", "target", "source-directories", "erlang-libraries", "name", "version", "supervisor" ])
+        |> Decode.andMap (onlyKeys [ "geng", "runtime", "target", "source-directories", "erlang-libraries", "name", "version", "supervisor", "allow-newer" ])
         |> Decode.andMap (Decode.field "geng" compilerRangeDecoder)
         |> Decode.andMap (Decode.field "runtime" runtimeDecoder)
         |> Decode.andMap (Decode.optionalField "target" (Decode.string |> Decode.andThen oneTarget))
@@ -467,6 +476,7 @@ applicationTableDecoder =
         |> Decode.andMap (Decode.optionalField "name" applicationNameDecoder)
         |> Decode.andMap (Decode.optionalField "version" versionDecoder)
         |> Decode.andMap (Decode.optionalField "supervisor" supervisorModuleDecoder)
+        |> Decode.andMap (Decode.optionalField "allow-newer" allowNewerDecoder)
         |> Decode.andThen reachesRuntime
         |> Decode.andThen librariesOnBeam
         |> Decode.andThen identityOnBeam
@@ -983,6 +993,22 @@ versionDecoder =
     fromStringDecoder "a version, like 1.0.0," SemanticVersion.fromString
 
 
+{-| `allow-newer`: package identifiers, each once.
+-}
+allowNewerDecoder : Decoder (Array PackageName)
+allowNewerDecoder =
+    Decode.array packageNameDecoder
+        |> Decode.andThen
+            (\names ->
+                when Array.findFirst (\name -> Array.length (Array.keepIf (\other -> other == name) names) > 1) names is
+                    Just { value = twice } ->
+                        Decode.fail ("\"" ++ PackageName.toString twice ++ "\" is listed twice")
+
+                    Nothing ->
+                        Decode.succeed names
+            )
+
+
 {-| A dependency's range, which has both bounds.
 -}
 rangeDecoder : Decoder SemanticVersionRange
@@ -1236,6 +1262,7 @@ toToml outline =
                         Nothing ->
                             ""
                    )
+                ++ (if Array.isEmpty app.allowNewer then "" else line "allow-newer" (stringArray (Array.map PackageName.toString app.allowNewer)))
                 ++ native app.pkgConfig app.libraries app.subsystem
                 ++ dependencies app.dependencies
 
