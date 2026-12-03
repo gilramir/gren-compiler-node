@@ -149,6 +149,31 @@ describe("compiler-node", () => {
         .stdout("Lock Released");
     });
 
+    // Reading a directory sets its access time again (a file watcher does it
+    // to every new directory), so staleness is judged by the modification
+    // time, which reading leaves alone (geng-lang open-items.md, M7).
+    it("Ignores a stale lock that something has read", async () => {
+      const lockPath = path.join(rootDir, ".lock");
+      await fsProm.mkdir(lockPath);
+      await fsProm.utimes(lockPath, 0, 0);
+      await fsProm.readdir(lockPath);
+      // On a relatime or strictatime mount the read has just made the
+      // access time recent; under noatime it stays, and this test asks less.
+      const { atimeMs, mtimeMs } = await fsProm.stat(lockPath);
+      if (atimeMs === 0) {
+        console.log("# the read left the access time alone (noatime)");
+      }
+      if (mtimeMs !== 0) {
+        throw new Error(`reading the lock changed its modification time to ${mtimeMs}`);
+      }
+
+      return runner()
+        .cwd(rootDir)
+        .fork("bin/app", ["lock", "50"], {})
+        .stdout("Lock Aquired")
+        .stdout("Lock Released");
+    });
+
     it("Can be set to perform 3 retries", async () => {
       const proc = childProc.spawn(
         path.join(rootDir, "bin/app"),

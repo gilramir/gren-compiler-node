@@ -52,6 +52,11 @@ While the lock is held, other processes will fail to aquire it. A lock nobody
 has refreshed for five seconds is stale, and is taken over, so while the task
 runs the lock is refreshed every second.
 
+Staleness is judged by the lock's modification time. Its access time is set
+again by anything that reads the directory, which an editor's or an agent's
+file watcher does to every new directory, so a lock left by a process that
+died would never look stale (geng-lang `open-items.md`, M7).
+
 It was a TEA component, whose heartbeat was a command the caller had to keep
 running (geng-lang `m1b-source.md` §SO18).
 -}
@@ -78,7 +83,7 @@ aquire fsPerm retryOptions lockPath attempt =
             (\fsErr ->
                 if FileSystem.errorIsFileExists fsErr then
                     -- Lock already exists. Need to retrieve modification time
-                    -- to figure out how long we should wait, or if it is stale
+                    -- to figure out how long we should wait, or if it is stale.
                     FileSystem.metadata fsPerm { resolveLink = False } lockPath
                         |> Task.andThen (\meta -> Time.now |> Task.map (\time -> Ok { time = time, meta = meta }))
                         |> Task.onError (\metaErr -> Task.succeed (Err metaErr))
@@ -104,7 +109,7 @@ aquire fsPerm retryOptions lockPath attempt =
 
 aquireExisting : FileSystem.Permission -> Maybe RetryOptions -> Path -> Int -> { time : Time.Posix, meta : FileSystem.Metadata } -> Task (Error e) Path
 aquireExisting fsPerm retryOptions lockPath attempt { time, meta } =
-    if Time.posixToMillis time - Time.posixToMillis meta.lastAccessed > 5000 then
+    if Time.posixToMillis time - Time.posixToMillis meta.lastModified > 5000 then
         -- Lock is stale, let's try again
         FileSystem.remove fsPerm { recursive = True } lockPath
             |> Task.onError (\_ -> Task.succeed lockPath)
@@ -124,7 +129,8 @@ aquireExisting fsPerm retryOptions lockPath attempt { time, meta } =
                 Task.fail (AlreadyLocked (fromLockPath lockPath))
 
 
-{-| Touch the lock every second, so that no other process takes it for stale.
+{-| Touch the lock every second, so that no other process takes it for stale:
+its modification time is what is read.
 It never completes, and fails only if the touch does.
 -}
 heartbeat : FileSystem.Permission -> Path -> Task (Error e) a
