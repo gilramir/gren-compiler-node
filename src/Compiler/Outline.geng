@@ -1472,7 +1472,11 @@ toJson chosen outline =
                 ]
                     ++ (when pkg.target is
                             Nothing ->
-                                []
+                                -- the runtime's targets, which its externs
+                                -- must serve at least (Dgmk48)
+                                [ { key = "runtime", value = Encode.string (Runtime.toString pkg.runtime) }
+                                , { key = "runtime-targets", value = Encode.array Encode.string (Runtime.impliedTargets pkg.runtime) }
+                                ]
 
                             Just AnyTarget ->
                                 [ { key = "target", value = Encode.string "any" } ]
