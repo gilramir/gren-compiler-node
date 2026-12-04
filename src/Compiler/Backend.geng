@@ -164,11 +164,15 @@ type alias DocsFlags =
     }
 
 
-{-|-}
+{-| Where `docs` writes. `DocsLookup` is what `geng doc` reads: the project's
+documentation and every dependency's, made never to refuse a gap, as one JSON
+file at the path given (geng-lang `geng-doc.md` §DC16).
+-}
 type DocsOutput
     = DocsStdOut
     | DocsDevNull
     | DocsJson String
+    | DocsLookup String
 
 
 {-|-}
@@ -473,5 +477,11 @@ docsOutputEncoder output =
         DocsJson path ->
             Json.object
                 [ { key = "type", value = Json.string "json" }
+                , { key = "path", value = Json.string path }
+                ]
+
+        DocsLookup path ->
+            Json.object
+                [ { key = "type", value = Json.string "lookup" }
                 , { key = "path", value = Json.string path }
                 ]
