@@ -65,6 +65,21 @@ tests =
 
                 _ ->
                     Expect.fail "--help didn't print help text"
+        , test "A command under a prefix names the prefix in its help text's usage line" <| \{} ->
+            let
+                parser =
+                    { testApp
+                        | commands =
+                            Parser.defineGroup
+                                |> Parser.withPrefix "package" (Parser.defineGroup |> Parser.withCommand testCmd)
+                    }
+            in
+            when Parser.run parser [ "package", "make", "--help" ] is
+                Parser.HelpText prettyText ->
+                    expectStringContains "my-program package make" (PP.toString prettyText)
+
+                _ ->
+                    Expect.fail "--help didn't print help text"
         , test "If you don't pass a command, the help text is printed" <| \{} ->
             Expect.equal
                 (runCommand testCmd [])

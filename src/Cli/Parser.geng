@@ -249,7 +249,9 @@ runPrefix : String -> String -> Array String -> GroupParser result -> CommandPar
 runPrefix appName prefixName rawTokensAfterPrefix ((GroupParser { parseFn = parse }) as groupParser) =
     when Array.popFirst rawTokensAfterPrefix is
         Just { first = command, rest = rawTokens } ->
-            parse appName command rawTokens
+            -- The command's help text shows its usage line as `appName word`, so
+            -- the prefix goes with the name: `geng package docs`, not `geng docs`.
+            parse (appName ++ " " ++ prefixName) command rawTokens
 
         Nothing ->
             HelpText <| prefixHelpText appName prefixName groupParser
