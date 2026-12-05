@@ -917,8 +917,8 @@ sourceFromRaw key raw =
             else
                 key
     in
-    if prefix == "core" then
-        Err "core comes with the compiler, and nothing can say where else to find it"
+    if Maybe.map PackageName.isStandard (PackageName.fromString prefix) == Just True then
+        Err (prefix ++ " comes with the toolchain, in its standard library, and nothing can say where else to find it")
 
     else if not (PackageName.isPrefix prefix) then
         Err "a source's key is a host, or a host and the path elements that begin some identifiers"

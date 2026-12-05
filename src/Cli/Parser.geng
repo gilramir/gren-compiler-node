@@ -1123,7 +1123,7 @@ packageNameParser =
     , plural = "packages"
     , fn = PackageName.fromString
     , examples =
-        [ "github.com/geng-language/node"
+        [ "github.com/geng-language/argparse"
         , "gitlab.com/acme/tooling/argparse"
         ]
     }
