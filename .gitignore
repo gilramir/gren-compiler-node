@@ -1,4 +1,5 @@
 .DS_Store
 .gren/
+.geng/
 node_modules/
 docs.json
