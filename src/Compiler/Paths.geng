@@ -22,7 +22,6 @@ import FileSystem.Path as Path exposing (Path)
 import Task exposing (Task)
 import Dict exposing (Dict)
 import Node
-import Compiler.Backend
 import SemanticVersion exposing (SemanticVersion)
 
 

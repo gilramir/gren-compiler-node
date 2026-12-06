@@ -10,15 +10,10 @@ runtime = "node"
 
 [modules]
 exposed = [
-    "Cli.Parser",
-    "Cli.PrettyPrinter",
-    "Cli.Report",
-    "Compiler.Backend",
     "Compiler.Lock",
     "Compiler.Outline",
     "Compiler.Package",
     "Compiler.Paths",
-    "FileSystem.Lock",
 ]
 
 [dependencies]
