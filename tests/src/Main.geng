@@ -1,16 +1,19 @@
 module Main exposing (main)
 
+import Node
 import Task exposing (Task)
-import Test
-import Test.Runner.Node as TestRunner
 import Test.Cli.Parser
 import Test.Cli.PrettyPrinter
+import Test.Runner.Node
 
 
 main : Task Never {}
 main =
-    TestRunner.run <|
-        Test.describe "gren-lang/compiler-node tests"
-            [ Test.Cli.Parser.tests
-            , Test.Cli.PrettyPrinter.tests
-            ]
+    Node.getEnvironment
+        |> Task.andThen
+            (\env ->
+                Test.Runner.Node.run env
+                    (Test.Cli.Parser.suites
+                        ++ Test.Cli.PrettyPrinter.suites
+                    )
+            )

@@ -1,449 +1,464 @@
-module Test.Cli.Parser exposing (tests)
+module Test.Cli.Parser exposing (suites)
 
-import Expect exposing (Expectation)
-import Test exposing (Test, describe, test)
 import Cli.Parser as Parser
 import Cli.PrettyPrinter as PP
-import FileSystem.Path as Path
 import Dict
+import Expect exposing (Expectation)
+import FileSystem.Path as Path
+import Test exposing (Test, group, pure)
 
 
-tests : Test
-tests =
-    describe "CLI Parser"
-        [ test "Parses successfully" <| \{} -> 
-            expectParseSuccess testCmd testArgs <| \_ ->
+suites : Array Test.Suite
+suites =
+    [ Test.suite
+        { name = "CLI Parser"
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
+        , setUp = Test.noFixture
+        , tearDown = Test.noTearDown
+        , tests =
+            [ pure "Parses successfully" <| \{} ->
+              expectParseSuccess testCmd testArgs <| \_ ->
                 Expect.pass
-        , test "Parses successfully (with '--flag value')" <| \{} ->
-            expectParseSuccess testCmd testArgsSplitFlagValue <| \_ ->
+            , pure "Parses successfully (with '--flag value')" <| \{} ->
+              expectParseSuccess testCmd testArgsSplitFlagValue <| \_ ->
                 Expect.pass
-        , test "This particular test case even succeeds without args or flags" <| \{} ->
-            expectParseSuccess testCmd ["make"] <| \_ ->
+            , pure "This particular test case even succeeds without args or flags" <| \{} ->
+              expectParseSuccess testCmd [ "make" ] <| \_ ->
                 Expect.pass
-        , test "Passing --version returns the app version" <| \{} ->
-            runCommand testCmd ["--version"]
-                |> Expect.equal (Parser.HelpText <| PP.text testApp.version)
-        , test "Passing --help prints help text" <| \{} ->
-            let
-                result =
-                    runCommand testCmd ["--help"]
-            in
-            when result is
-                Parser.HelpText prettyText ->
-                    let
-                        plainText =
-                            PP.toString prettyText
-                    in
-                    Expect.all
-                        [ \{} -> expectStringContains (PP.toString testApp.intro) plainText
-                        , \{} -> expectStringContains testCmd.word plainText
-                        , \{} -> expectStringContains (PP.toString testApp.outro) plainText
-                        ]
-                        {}
+            , pure "Passing --version returns the app version" <| \{} ->
+                runCommand testCmd [ "--version" ]
+                    |> Expect.equal (Parser.HelpText <| PP.text testApp.version)
+            , pure "Passing --help prints help text" <| \{} ->
+                let
+                    result =
+                        runCommand testCmd [ "--help" ]
+                in
+                when result is
+                    Parser.HelpText prettyText ->
+                        let
+                            plainText =
+                                PP.toString prettyText
+                        in
+                        Expect.all
+                            [ \{} -> expectStringContains (PP.toString testApp.intro) plainText, \{} -> expectStringContains testCmd.word plainText, \{} -> expectStringContains (PP.toString testApp.outro) plainText ]
+                            {}
 
-                _ ->
-                    Expect.fail "--help didn't print help text"
-        , test "Passing --help after a command prints help text for that specific command" <| \{} ->
-            let
-                result =
-                    runCommand testCmd ["make", "--help"]
-            in
-            when result is
-                Parser.HelpText prettyText ->
-                    let
-                        plainText =
-                            PP.toString prettyText
-                    in
-                    Expect.all
-                        [ \{} -> expectStringContains testCmd.word plainText
-                        , \{} -> expectStringContains testCmd.summary plainText
-                        , \{} -> expectStringContains (PP.toString testCmd.example) plainText
-                        , \{} -> expectStringContains "--debug" plainText
-                        , \{} -> expectStringContains "--output=<path>" plainText
-                        ]
-                        {}
+                    _ ->
+                        Expect.fail "--help didn't print help text"
+            , pure "Passing --help after a command prints help text for that specific command" <| \{} ->
+                let
+                    result =
+                        runCommand testCmd [ "make", "--help" ]
+                in
+                when result is
+                    Parser.HelpText prettyText ->
+                        let
+                            plainText =
+                                PP.toString prettyText
+                        in
+                        Expect.all
+                            [ \{} -> expectStringContains testCmd.word plainText, \{} -> expectStringContains testCmd.summary plainText, \{} -> expectStringContains (PP.toString testCmd.example) plainText, \{} -> expectStringContains "--debug" plainText, \{} -> expectStringContains "--output=<path>" plainText ]
+                            {}
 
-                _ ->
-                    Expect.fail "--help didn't print help text"
-        , test "A command under a prefix names the prefix in its help text's usage line" <| \{} ->
-            let
-                parser =
-                    { testApp
-                        | commands =
-                            Parser.defineGroup
-                                |> Parser.withPrefix "package" (Parser.defineGroup |> Parser.withCommand testCmd)
-                    }
-            in
-            when Parser.run parser [ "package", "make", "--help" ] is
-                Parser.HelpText prettyText ->
-                    expectStringContains "my-program package make" (PP.toString prettyText)
+                    _ ->
+                        Expect.fail "--help didn't print help text"
+            , pure "A command under a prefix names the prefix in its help text's usage line" <| \{} ->
+                let
+                    parser =
+                        { testApp
+                            | commands =
+                                Parser.defineGroup
+                                    |> Parser.withPrefix "package" (Parser.defineGroup |> Parser.withCommand testCmd)
+                        }
+                in
+                when Parser.run parser [ "package", "make", "--help" ] is
+                    Parser.HelpText prettyText ->
+                        expectStringContains "my-program package make" (PP.toString prettyText)
 
-                _ ->
-                    Expect.fail "--help didn't print help text"
-        , test "If you don't pass a command, the help text is printed" <| \{} ->
-            Expect.equal
-                (runCommand testCmd [])
-                (runCommand testCmd ["--help"])
-        , test "The command name must match" <| \{} ->
-            runCommand testCmd ["macbeth"]
-                |> Expect.equal (Parser.UnknownCommand "macbeth")
-        , describe "Args"
-            [ test "Args in valid example is parsed correctly" <| \{} ->
-                expectParseSuccess testCmd testArgs <| \cmd ->
+                    _ ->
+                        Expect.fail "--help didn't print help text"
+            , pure "If you don't pass a command, the help text is printed" <| \{} ->
+                Expect.equal
+                    (runCommand testCmd [])
+                    (runCommand testCmd [ "--help" ])
+            , pure "The command name must match" <| \{} ->
+                runCommand testCmd [ "macbeth" ]
+                    |> Expect.equal (Parser.UnknownCommand "macbeth")
+            , group "Args"
+                [ pure "Args in valid example is parsed correctly" <| \{} ->
+                  expectParseSuccess testCmd testArgs <| \cmd ->
                     Expect.equal
                         [ Path.fromPosixString "src/Main.geng" ]
                         cmd.args
-            , test "Fails if passed arg fails the parser" <| \{} ->
-                runCommand (cmdBuilder Parser.noArgs testFlags) [ "make", "src/Main" ]
-                    |> Expect.equal 
-                        (Parser.BadArguments <| Parser.ArgumentParserWrongArity { expected = 0, actual = 1})
-            , test "Can map arg parser" <| \{} ->
-                let
-                    noStrings : a -> Array String
-                    noStrings _ =
-                        []
+                , pure "Fails if passed arg fails the parser" <| \{} ->
+                    runCommand (cmdBuilder Parser.noArgs testFlags) [ "make", "src/Main" ]
+                        |> Expect.equal
+                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity { expected = 0, actual = 1 })
+                , pure "Can map arg parser" <| \{} ->
+                    let
+                        noStrings : a -> Array String
+                        noStrings _ =
+                            []
 
-                    cmd =
-                        cmdBuilder (Parser.mapArgs noStrings Parser.noArgs) testFlags
-                in
-                expectParseSuccess cmd [ "make" ] <| \exec ->
-                    Expect.equal [] exec.args
-            , describe "No args" <|
-                let
-                    testCmdNoArgs =
-                        cmdBuilder (Parser.noArgs) testFlags
-                in
-                [ test "Valid example parses to empty list when no args are passed" <| \{} ->
-                    expectParseSuccess testCmd [ "make" ] <| \cmd ->
+                        cmd =
+                            cmdBuilder (Parser.mapArgs noStrings Parser.noArgs) testFlags
+                    in
+                    expectParseSuccess cmd [ "make" ] <| \exec ->
+                        Expect.equal [] exec.args
+                , group "No args" <|
+                    let
+                        testCmdNoArgs =
+                            cmdBuilder (Parser.noArgs) testFlags
+                    in
+                    [ pure "Valid example parses to empty list when no args are passed" <| \{} ->
+                      expectParseSuccess testCmd [ "make" ] <| \cmd ->
                         Expect.equal [] cmd.args
-                , test "Passing no args when expecting none" <| \{} ->
-                    expectParseSuccess testCmdNoArgs [ "make" ] <| \cmd ->
+                    , pure "Passing no args when expecting none" <| \{} ->
+                      expectParseSuccess testCmdNoArgs [ "make" ] <| \cmd ->
                         Expect.equal {} cmd.args
-                , test "Passing args when expecting none" <| \{} ->
-                    runCommand testCmdNoArgs testArgs
-                        |> Expect.equal
-                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity 
-                                { expected = 0
-                                , actual = 1
-                                }
-                            )
-                ]
-            , describe "One arg" <|
-                let
-                    testCmdOneArg =
-                        cmdBuilder (Parser.oneArg Parser.grenFileParser) testFlags
-                in
-                [ test "Passing one arg when one is expected" <| \{} ->
-                    expectParseSuccess testCmdOneArg testArgs <| \cmd ->
-                        Expect.equal ( Path.fromPosixString "src/Main.geng" ) cmd.args
-                , test "A .gren file is not a geng-file (m1b-manifest.md MF10)" <| \{} ->
-                    runCommand testCmdOneArg [ "make", "src/Main.gren" ]
-                        |> Expect.equal
-                            (Parser.BadArguments <| Parser.ArgumentParserInvalidArgument
-                                { argument = "src/Main.gren"
-                                , title = Parser.grenFileParser.singular
-                                , examples = Parser.grenFileParser.examples
-                                }
-                            )
-                , test "Passing no args when one is expected" <| \{} ->
-                    runCommand testCmdOneArg [ "make" ]
-                        |> Expect.equal
-                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity 
-                                { expected = 1
-                                , actual = 0
-                                }
-                            )
-                , test "Passing multiple args when one is expected" <| \{} ->
-                    runCommand testCmdOneArg [ "make", "src/Main.geng", "Example.geng" ]
-                        |> Expect.equal 
-                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity 
-                                { expected = 1
-                                , actual = 2
-                                }
-                            )
-                ]
-            , describe "Two args" <|
-                let
-                    testCmdTwoArgs =
-                        cmdBuilder 
-                            (Parser.twoArgs
-                                (\path file -> { path = path, file = file })
-                                Parser.pathParser
-                                Parser.grenFileParser
-                            )
-                            testFlags
-
-                    testTwoArgs =
-                        [ "make", "src/Dest", "src/MyMain.geng" ]
-
-                    validResult =
-                        { path = Path.fromPosixString "src/Dest"
-                        , file = Path.fromPosixString "src/MyMain.geng"
-                        }
-                in
-                [ test "Valid example" <| \{} ->
-                    expectParseSuccess testCmdTwoArgs testTwoArgs <| \cmd ->
-                        Expect.equal validResult cmd.args
-                , test "Passing invalid arg" <| \{} ->
-                    runCommand testCmdTwoArgs [ "make", "src/Dist", "src/Dest" ]
-                        |> Expect.equal
-                            (Parser.BadArguments <| Parser.ArgumentParserInvalidArgument
-                                { argument = "src/Dest"
-                                , title = Parser.grenFileParser.singular
-                                , examples = Parser.grenFileParser.examples
-                                }
-                            )
-                , test "Passing no args when two is expected" <| \{} ->
-                    runCommand testCmdTwoArgs [ "make" ]
-                        |> Expect.equal
-                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity 
-                                { expected = 2
-                                , actual = 0
-                                }
-                            )
-                , test "Passing one args when two is expected" <| \{} ->
-                    runCommand testCmdTwoArgs [ "make", "src/Dest" ]
-                        |> Expect.equal
-                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity 
-                                { expected = 2
-                                , actual = 1
-                                }
-                            )
-                , test "Passing three args when two is expected" <| \{} ->
-                    runCommand testCmdTwoArgs [ "make", "src/Main.geng", "Example.geng", "Bah" ]
-                        |> Expect.equal 
-                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity 
-                                { expected = 2
-                                , actual = 3
-                                }
-                            )
-                ]
-            , describe "Three args" <|
-                let
-                    testCmdThreeArgs =
-                        cmdBuilder
-                            (Parser.threeArgs
-                                (\path file path2 -> 
-                                    { path = path, file = file, path2 = path2 }
+                    , pure "Passing args when expecting none" <| \{} ->
+                        runCommand testCmdNoArgs testArgs
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserWrongArity
+                                        { expected = 0
+                                        , actual = 1
+                                        }
                                 )
-                                Parser.pathParser
-                                Parser.grenFileParser
-                                Parser.pathParser
-                            )
-                            testFlags
+                    ]
+                , group "One arg" <|
+                    let
+                        testCmdOneArg =
+                            cmdBuilder (Parser.oneArg Parser.grenFileParser) testFlags
+                    in
+                    [ pure "Passing one arg when one is expected" <| \{} ->
+                      expectParseSuccess testCmdOneArg testArgs <| \cmd ->
+                        Expect.equal (Path.fromPosixString "src/Main.geng") cmd.args
+                    , pure "A .gren file is not a geng-file (m1b-manifest.md MF10)" <| \{} ->
+                        runCommand testCmdOneArg [ "make", "src/Main.gren" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserInvalidArgument
+                                        { argument = "src/Main.gren"
+                                        , title = Parser.grenFileParser.singular
+                                        , examples = Parser.grenFileParser.examples
+                                        }
+                                )
+                    , pure "Passing no args when one is expected" <| \{} ->
+                        runCommand testCmdOneArg [ "make" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserWrongArity
+                                        { expected = 1
+                                        , actual = 0
+                                        }
+                                )
+                    , pure "Passing multiple args when one is expected" <| \{} ->
+                        runCommand testCmdOneArg [ "make", "src/Main.geng", "Example.geng" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserWrongArity
+                                        { expected = 1
+                                        , actual = 2
+                                        }
+                                )
+                    ]
+                , group "Two args" <|
+                    let
+                        testCmdTwoArgs =
+                            cmdBuilder
+                                (Parser.twoArgs
+                                    (\path file -> { path = path, file = file })
+                                    Parser.pathParser
+                                    Parser.grenFileParser
+                                )
+                                testFlags
 
-                    testThreeArgs =
-                        [ "make", "src/Dest", "src/MyMain.geng", "test/Test" ]
+                        testTwoArgs =
+                            [ "make", "src/Dest", "src/MyMain.geng" ]
 
-                    validResult =
-                        { path = Path.fromPosixString "src/Dest"
-                        , file = Path.fromPosixString "src/MyMain.geng"
-                        , path2 = Path.fromPosixString "test/Test"
-                        }
-                in
-                [ test "Valid example" <| \{} ->
-                    expectParseSuccess testCmdThreeArgs testThreeArgs <| \cmd ->
+                        validResult =
+                            { path = Path.fromPosixString "src/Dest"
+                            , file = Path.fromPosixString "src/MyMain.geng"
+                            }
+                    in
+                    [ pure "Valid example" <| \{} ->
+                      expectParseSuccess testCmdTwoArgs testTwoArgs <| \cmd ->
                         Expect.equal validResult cmd.args
-                , test "Passing invalid arg" <| \{} ->
-                    runCommand testCmdThreeArgs [ "make", "src/Dist", "src/Dest", "test/Test" ]
-                        |> Expect.equal
-                            (Parser.BadArguments <| Parser.ArgumentParserInvalidArgument
-                                { argument = "src/Dest"
-                                , title = Parser.grenFileParser.singular
-                                , examples = Parser.grenFileParser.examples
-                                }
-                            )
-                , test "Passing no args when three is expected" <| \{} ->
-                    runCommand testCmdThreeArgs [ "make" ]
-                        |> Expect.equal
-                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity 
-                                { expected = 3
-                                , actual = 0
-                                }
-                            )
-                , test "Passing one arg when three is expected" <| \{} ->
-                    runCommand testCmdThreeArgs [ "make", "src/Dest" ]
-                        |> Expect.equal
-                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity 
-                                { expected = 3
-                                , actual = 1
-                                }
-                            )
-                , test "Passing two args when three is expected" <| \{} ->
-                    runCommand testCmdThreeArgs [ "make", "src/Main.geng", "Example.geng" ]
-                        |> Expect.equal 
-                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity 
-                                { expected = 3
-                                , actual = 2
-                                }
-                            )
-                , test "Passing four args when three is expected" <| \{} ->
-                    runCommand testCmdThreeArgs (Array.pushLast "out.txt" testThreeArgs)
-                        |> Expect.equal 
-                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity 
-                                { expected = 3
-                                , actual = 4
-                                }
-                            )
-                ]
-            , describe "Zero or more args"
-                [ test "Zero args" <| \{} ->
-                    expectParseSuccess testCmd [ "make" ] <| \cmd ->
+                    , pure "Passing invalid arg" <| \{} ->
+                        runCommand testCmdTwoArgs [ "make", "src/Dist", "src/Dest" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserInvalidArgument
+                                        { argument = "src/Dest"
+                                        , title = Parser.grenFileParser.singular
+                                        , examples = Parser.grenFileParser.examples
+                                        }
+                                )
+                    , pure "Passing no args when two is expected" <| \{} ->
+                        runCommand testCmdTwoArgs [ "make" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserWrongArity
+                                        { expected = 2
+                                        , actual = 0
+                                        }
+                                )
+                    , pure "Passing one args when two is expected" <| \{} ->
+                        runCommand testCmdTwoArgs [ "make", "src/Dest" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserWrongArity
+                                        { expected = 2
+                                        , actual = 1
+                                        }
+                                )
+                    , pure "Passing three args when two is expected" <| \{} ->
+                        runCommand testCmdTwoArgs [ "make", "src/Main.geng", "Example.geng", "Bah" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserWrongArity
+                                        { expected = 2
+                                        , actual = 3
+                                        }
+                                )
+                    ]
+                , group "Three args" <|
+                    let
+                        testCmdThreeArgs =
+                            cmdBuilder
+                                (Parser.threeArgs
+                                    (\path file path2 ->
+                                        { path = path, file = file, path2 = path2 }
+                                    )
+                                    Parser.pathParser
+                                    Parser.grenFileParser
+                                    Parser.pathParser
+                                )
+                                testFlags
+
+                        testThreeArgs =
+                            [ "make", "src/Dest", "src/MyMain.geng", "test/Test" ]
+
+                        validResult =
+                            { path = Path.fromPosixString "src/Dest"
+                            , file = Path.fromPosixString "src/MyMain.geng"
+                            , path2 = Path.fromPosixString "test/Test"
+                            }
+                    in
+                    [ pure "Valid example" <| \{} ->
+                      expectParseSuccess testCmdThreeArgs testThreeArgs <| \cmd ->
+                        Expect.equal validResult cmd.args
+                    , pure "Passing invalid arg" <| \{} ->
+                        runCommand testCmdThreeArgs [ "make", "src/Dist", "src/Dest", "test/Test" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserInvalidArgument
+                                        { argument = "src/Dest"
+                                        , title = Parser.grenFileParser.singular
+                                        , examples = Parser.grenFileParser.examples
+                                        }
+                                )
+                    , pure "Passing no args when three is expected" <| \{} ->
+                        runCommand testCmdThreeArgs [ "make" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserWrongArity
+                                        { expected = 3
+                                        , actual = 0
+                                        }
+                                )
+                    , pure "Passing one arg when three is expected" <| \{} ->
+                        runCommand testCmdThreeArgs [ "make", "src/Dest" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserWrongArity
+                                        { expected = 3
+                                        , actual = 1
+                                        }
+                                )
+                    , pure "Passing two args when three is expected" <| \{} ->
+                        runCommand testCmdThreeArgs [ "make", "src/Main.geng", "Example.geng" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserWrongArity
+                                        { expected = 3
+                                        , actual = 2
+                                        }
+                                )
+                    , pure "Passing four args when three is expected" <| \{} ->
+                        runCommand testCmdThreeArgs (Array.pushLast "out.txt" testThreeArgs)
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserWrongArity
+                                        { expected = 3
+                                        , actual = 4
+                                        }
+                                )
+                    ]
+                , group "Zero or more args"
+                    [ pure "Zero args" <| \{} ->
+                      expectParseSuccess testCmd [ "make" ] <| \cmd ->
                         Expect.equal [] cmd.args
-                , test "Multiple args" <| \{} ->
-                    expectParseSuccess testCmd [ "make", "src/Main.geng", "src/Logic.geng" ] <| \cmd ->
+                    , pure "Multiple args" <| \{} ->
+                      expectParseSuccess testCmd [ "make", "src/Main.geng", "src/Logic.geng" ] <| \cmd ->
                         Expect.equal
                             [ Path.fromPosixString "src/Main.geng"
                             , Path.fromPosixString "src/Logic.geng"
                             ]
-                            cmd.args                
-                ]
-            , describe "oneOfArgs" <|
-                let
-                    testCmdOneOfArgs =
-                        cmdBuilder
-                            (Parser.oneOfArgs
-                                [ Parser.noArgs
-                                    |> Parser.mapArgs (\{} ->
-                                            { path = Path.fromPosixString ""
-                                            , file = Path.fromPosixString ""
-                                            }
+                            cmd.args
+                    ]
+                , group "oneOfArgs" <|
+                    let
+                        testCmdOneOfArgs =
+                            cmdBuilder
+                                (Parser.oneOfArgs
+                                    [ Parser.noArgs
+                                        |> Parser.mapArgs
+                                            (\{} ->
+                                                { path = Path.fromPosixString ""
+                                                , file = Path.fromPosixString ""
+                                                }
+                                            )
+                                    , Parser.twoArgs
+                                        (\path file ->
+                                            { path = path, file = file }
                                         )
-                                , Parser.twoArgs
-                                    (\path file -> 
-                                        { path = path, file = file }
-                                    )
-                                    Parser.pathParser
-                                    Parser.grenFileParser
-                                ]
-                            )
-                            testFlags
+                                        Parser.pathParser
+                                        Parser.grenFileParser
+                                    ]
+                                )
+                                testFlags
 
-                    firstTest =
-                        [ "make" ]
+                        firstTest =
+                            [ "make" ]
 
-                    secondTest =
-                        [ "make", "out.txt", "src/Main.geng" ]
+                        secondTest =
+                            [ "make", "out.txt", "src/Main.geng" ]
 
-                    dashDashTest1 =
-                        [ "make", "--", "out.txt", "src/Main.geng" ]
+                        dashDashTest1 =
+                            [ "make", "--", "out.txt", "src/Main.geng" ]
 
-                    dashDashTest2 =
-                        [ "make", "out.txt", "--", "src/Main.geng" ]
+                        dashDashTest2 =
+                            [ "make", "out.txt", "--", "src/Main.geng" ]
 
-                    dashDashTest3 =
-                        [ "make", "out.txt", "src/Main.geng", "--" ]
+                        dashDashTest3 =
+                            [ "make", "out.txt", "src/Main.geng", "--" ]
 
-                    validFirstResult =
-                        { path = Path.fromPosixString ""
-                        , file = Path.fromPosixString ""
-                        }
-                    
-                    validSecondResult =
-                        { path = Path.fromPosixString "out.txt"
-                        , file = Path.fromPosixString "src/Main.geng"
-                        }
-                in
-                [ test "Zero args is fine" <| \{} ->
-                    expectParseSuccess testCmdOneOfArgs firstTest <| \cmd ->
+                        validFirstResult =
+                            { path = Path.fromPosixString ""
+                            , file = Path.fromPosixString ""
+                            }
+
+                        validSecondResult =
+                            { path = Path.fromPosixString "out.txt"
+                            , file = Path.fromPosixString "src/Main.geng"
+                            }
+                    in
+                    [ pure "Zero args is fine" <| \{} ->
+                      expectParseSuccess testCmdOneOfArgs firstTest <| \cmd ->
                         Expect.equal validFirstResult cmd.args
-                , test "Two args is fine" <| \{} ->
-                    expectParseSuccess testCmdOneOfArgs secondTest <| \cmd ->
+                    , pure "Two args is fine" <| \{} ->
+                      expectParseSuccess testCmdOneOfArgs secondTest <| \cmd ->
                         Expect.equal validSecondResult cmd.args
-                , test "Args after -- is fine" <| \{} ->
-                    expectParseSuccess testCmdOneOfArgs dashDashTest1 <| \cmd ->
+                    , pure "Args after -- is fine" <| \{} ->
+                      expectParseSuccess testCmdOneOfArgs dashDashTest1 <| \cmd ->
                         Expect.equal validSecondResult cmd.args
-                , test "Args around -- is fine" <| \{} ->
-                    expectParseSuccess testCmdOneOfArgs dashDashTest2 <| \cmd ->
+                    , pure "Args around -- is fine" <| \{} ->
+                      expectParseSuccess testCmdOneOfArgs dashDashTest2 <| \cmd ->
                         Expect.equal validSecondResult cmd.args
-                , test "Args before -- is fine" <| \{} ->
-                    expectParseSuccess testCmdOneOfArgs dashDashTest3 <| \cmd ->
+                    , pure "Args before -- is fine" <| \{} ->
+                      expectParseSuccess testCmdOneOfArgs dashDashTest3 <| \cmd ->
                         Expect.equal validSecondResult cmd.args
-                , test "Everything else still fails, returning first parse error" <| \{} ->
-                    runCommand testCmdOneOfArgs [ "make", "src/Dest" ]
-                        |> Expect.equal
-                            (Parser.BadArguments <| Parser.ArgumentParserWrongArity 
-                                { expected = 0
-                                , actual = 1
-                                }
-                            )
-                , test "Tries to find error of matching arity" <| \{} ->
-                    when runCommand testCmdOneOfArgs [ "make", "out.txt", "src/Dest" ] is
-                        Parser.BadArguments (Parser.ArgumentParserInvalidArgument _) ->
-                            Expect.pass
+                    , pure "Everything else still fails, returning first parse error" <| \{} ->
+                        runCommand testCmdOneOfArgs [ "make", "src/Dest" ]
+                            |> Expect.equal
+                                (Parser.BadArguments <|
+                                    Parser.ArgumentParserWrongArity
+                                        { expected = 0
+                                        , actual = 1
+                                        }
+                                )
+                    , pure "Tries to find error of matching arity" <| \{} ->
+                        when runCommand testCmdOneOfArgs [ "make", "out.txt", "src/Dest" ] is
+                            Parser.BadArguments (Parser.ArgumentParserInvalidArgument _) ->
+                                Expect.pass
 
-                        _ ->
-                            Expect.fail "Expected parsing to fail with an invalid argument error"
+                            _ ->
+                                Expect.fail "Expected parsing to fail with an invalid argument error"
+                    ]
                 ]
-            ]
-        , describe "Flags"
-            [ test "Flags in valid example are parsed correctly" <| \{} -> 
-                expectParseSuccess testCmd testArgs <| \cmd ->
-                    Expect.equal 
-                        { debug = True
-                        , output = Just <| Path.fromPosixString "out"
-                        }
-                        cmd.flags
-            , test "Flags in valid example (with '--flag value') are parsed correctly" <| \{} ->
-                expectParseSuccess testCmd testArgsSplitFlagValue <| \cmd ->
+            , group "Flags"
+                [ pure "Flags in valid example are parsed correctly" <| \{} ->
+                  expectParseSuccess testCmd testArgs <| \cmd ->
                     Expect.equal
                         { debug = True
                         , output = Just <| Path.fromPosixString "out"
                         }
                         cmd.flags
-            , test "Leaving out a flag means it's Nothing" <| \{} ->
-                expectParseSuccess testCmd [ "make" ] <| \cmd ->
+                , pure "Flags in valid example (with '--flag value') are parsed correctly" <| \{} ->
+                  expectParseSuccess testCmd testArgsSplitFlagValue <| \cmd ->
+                    Expect.equal
+                        { debug = True
+                        , output = Just <| Path.fromPosixString "out"
+                        }
+                        cmd.flags
+                , pure "Leaving out a flag means it's Nothing" <| \{} ->
+                  expectParseSuccess testCmd [ "make" ] <| \cmd ->
                     Expect.equal Nothing cmd.flags.output
-            , test "Leaving out a toggle flag means it's false" <| \{} -> 
-                expectParseSuccess testCmd (Array.keepIf (\f -> f /= "--debug") testArgs) <| \cmd ->
+                , pure "Leaving out a toggle flag means it's false" <| \{} ->
+                  expectParseSuccess testCmd (Array.keepIf (\f -> f /= "--debug") testArgs) <| \cmd ->
                     Expect.equal False cmd.flags.debug
-            , test "Passing a toggle flag that is defined as value flag fails" <| \{} ->
-                runCommand testCmd [ "make", "--output" ]
-                    |> expectBadFlag (Parser.FlagParserMissingValue { knownFlags = Dict.empty, flagName = "output" })
-            , test "Passing a value flag without a set value fails" <| \{} ->
-                runCommand testCmd [ "make", "--output=" ]
-                    |> expectBadFlag (Parser.FlagParserMissingValue { knownFlags = Dict.empty, flagName = "output" })
-            , test "Passing a value flag without an equals sign, and without a value, fails" <| \{} ->
-                runCommand testCmd [ "make", "--output" ]
-                    |> expectBadFlag (Parser.FlagParserMissingValue { knownFlags = Dict.empty, flagName = "output" })
-            , test "Passing a value with a -- prefix fails with MissingValue" <| \{} ->
-                runCommand testCmd [ "make", "--output", "--debug" ]
-                    |> expectBadFlag (Parser.FlagParserMissingValue { knownFlags = Dict.empty, flagName = "output" })
-            , test "Passing a value with a -- prefix fails with UnknownFlag" <| \{} ->
-                runCommand testCmd [ "make", "--output", "--legal-filename" ]
-                    |> expectBadFlag (Parser.FlagParserUnknownFlag { knownFlags = Dict.empty, flagName = "legal-filename" })
-            , test "Passing a value with a -- prefix, using an = sign, succeeds " <| \{} ->
-                expectParseSuccess testCmd [ "make", "--output=--legal-filename" ] <| \cmd ->
+                , pure "Passing a toggle flag that is defined as value flag fails" <| \{} ->
+                    runCommand testCmd [ "make", "--output" ]
+                        |> expectBadFlag (Parser.FlagParserMissingValue { knownFlags = Dict.empty, flagName = "output" })
+                , pure "Passing a value flag without a set value fails" <| \{} ->
+                    runCommand testCmd [ "make", "--output=" ]
+                        |> expectBadFlag (Parser.FlagParserMissingValue { knownFlags = Dict.empty, flagName = "output" })
+                , pure "Passing a value flag without an equals sign, and without a value, fails" <| \{} ->
+                    runCommand testCmd [ "make", "--output" ]
+                        |> expectBadFlag (Parser.FlagParserMissingValue { knownFlags = Dict.empty, flagName = "output" })
+                , pure "Passing a value with a -- prefix fails with MissingValue" <| \{} ->
+                    runCommand testCmd [ "make", "--output", "--debug" ]
+                        |> expectBadFlag (Parser.FlagParserMissingValue { knownFlags = Dict.empty, flagName = "output" })
+                , pure "Passing a value with a -- prefix fails with UnknownFlag" <| \{} ->
+                    runCommand testCmd [ "make", "--output", "--legal-filename" ]
+                        |> expectBadFlag (Parser.FlagParserUnknownFlag { knownFlags = Dict.empty, flagName = "legal-filename" })
+                , pure "Passing a value with a -- prefix, using an = sign, succeeds " <| \{} ->
+                  expectParseSuccess testCmd [ "make", "--output=--legal-filename" ] <| \cmd ->
                     Expect.equal (Just (Path.fromPosixString "--legal-filename")) cmd.flags.output
-            , test "Passing a value flag where a toggle was expected fails" <| \{} ->
-                runCommand testCmd [ "make", "--debug=true" ]
-                    |> expectBadFlag (Parser.FlagParserFoundValueOnToggle { knownFlags = Dict.empty, flagName = "debug" })
-            , test "Passing a flag that isn't recognized will return the appropriate error" <| \{} ->
-                runCommand testCmd [ "make", "--hiya" ]
-                    |> expectBadFlag (Parser.FlagParserUnknownFlag { knownFlags = Dict.empty, flagName = "hiya" })
-            , test "Passing --help will always output help text" <| \{} ->
-                when runCommand testCmd [ "make", "--help" ] is
-                    Parser.HelpText _ ->
-                        Expect.pass
+                , pure "Passing a value flag where a toggle was expected fails" <| \{} ->
+                    runCommand testCmd [ "make", "--debug=true" ]
+                        |> expectBadFlag (Parser.FlagParserFoundValueOnToggle { knownFlags = Dict.empty, flagName = "debug" })
+                , pure "Passing a flag that isn't recognized will return the appropriate error" <| \{} ->
+                    runCommand testCmd [ "make", "--hiya" ]
+                        |> expectBadFlag (Parser.FlagParserUnknownFlag { knownFlags = Dict.empty, flagName = "hiya" })
+                , pure "Passing --help will always output help text" <| \{} ->
+                    when runCommand testCmd [ "make", "--help" ] is
+                        Parser.HelpText _ ->
+                            Expect.pass
 
-                    _ ->
-                        Expect.fail "Expected help text"
-            , test "Passing --help will output help text, even in the presence of other flags" <| \{} ->
-                when runCommand testCmd [ "make", "--debug", "--help" ] is
-                    Parser.HelpText _ ->
-                        Expect.pass
+                        _ ->
+                            Expect.fail "Expected help text"
+                , pure "Passing --help will output help text, even in the presence of other flags" <| \{} ->
+                    when runCommand testCmd [ "make", "--debug", "--help" ] is
+                        Parser.HelpText _ ->
+                            Expect.pass
 
-                    _ ->
-                        Expect.fail "Expected help text"
-            , test "Passing --help will output help text even when command takes no flags and requires args" <| \{} ->
-                when runCommand (cmdBuilder (Parser.oneArg Parser.pathParser) Parser.noFlags) [ "make", "--help" ] is
-                    Parser.HelpText _ ->
-                        Expect.pass
+                        _ ->
+                            Expect.fail "Expected help text"
+                , pure "Passing --help will output help text even when command takes no flags and requires args" <| \{} ->
+                    when runCommand (cmdBuilder (Parser.oneArg Parser.pathParser) Parser.noFlags) [ "make", "--help" ] is
+                        Parser.HelpText _ ->
+                            Expect.pass
 
-                    _ ->
-                        Expect.fail "Expected help text"
+                        _ ->
+                            Expect.fail "Expected help text"
+                ]
             ]
-        ]
+        }
+    ]
 
 
 expectStringContains : String -> String -> Expectation
@@ -482,19 +497,19 @@ expectParseSuccess cmd args next =
     when runCommand cmd args is
         Parser.Success result ->
             next result
-        
+
         _ ->
             Expect.fail "Failed to parse"
 
 
-expectBadFlag : Parser.FlagParserError -> Parser.CommandParseResult a-> Expectation
+expectBadFlag : Parser.FlagParserError -> Parser.CommandParseResult a -> Expectation
 expectBadFlag expected actualError =
     when actualError is
         Parser.BadFlags err ->
             err
                 |> stripFlagDescriptions
                 |> Expect.equal expected
-        
+
         _ ->
             Expect.fail "Expected parsing to fail with BadFlag error"
 
@@ -504,13 +519,13 @@ stripFlagDescriptions error =
     when error is
         Parser.FlagParserFoundValueOnToggle { flagName } ->
             Parser.FlagParserFoundValueOnToggle { knownFlags = Dict.empty, flagName = flagName }
-        
+
         Parser.FlagParserMissingValue { flagName } ->
             Parser.FlagParserMissingValue { knownFlags = Dict.empty, flagName = flagName }
-        
+
         Parser.FlagParserInvalidValue { flagName } ->
             Parser.FlagParserInvalidValue { knownFlags = Dict.empty, flagName = flagName }
-        
+
         Parser.FlagParserUnknownFlag { flagName } ->
             Parser.FlagParserUnknownFlag { knownFlags = Dict.empty, flagName = flagName }
 
@@ -519,10 +534,12 @@ testArgs : Array String
 testArgs =
     [ "make", "--debug", "--output=out", "src/Main.geng" ]
 
+
 -- The --output flag and its values are in separate CLI arguments
 testArgsSplitFlagValue : Array String
 testArgsSplitFlagValue =
     [ "make", "--debug", "--output", "out", "src/Main.geng" ]
+
 
 testCmd =
     cmdBuilder testArgParser testFlags
@@ -533,30 +550,26 @@ testArgParser =
 
 
 testFlags =
-    Parser.initFlags 
-                (\debug output ->
-                    { debug = debug
-                    , output = output
-                    }
-                )
-                |> Parser.toggle "debug" "debug desc"
-                |> Parser.flag "output" Parser.pathParser "output path"
+    Parser.initFlags
+        (\debug output ->
+            { debug = debug
+            , output = output
+            }
+        )
+        |> Parser.toggle "debug" "debug desc"
+        |> Parser.flag "output" Parser.pathParser "output path"
 
 
 cmdBuilder argParser flagParser =
     { word = "make"
     , arguments = argParser
     , flags = flagParser
-    , commonDescription =
-        Just "make your project"
-    , summary =
-        "Makey make make"
-    , example =
-        PP.text "geng make src/Main.geng"
+    , commonDescription = Just "make your project"
+    , summary = "Makey make make"
+    , example = PP.text "geng make src/Main.geng"
     , builder =
         \args flags ->
             { args = args
             , flags = flags
             }
     }
-
