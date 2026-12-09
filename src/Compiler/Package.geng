@@ -3,6 +3,7 @@ module Compiler.Package exposing
     --
     , LoadFromPathError (..)
     , loadFromPath
+    , loadFromPathIn
     --
     , LoadFromStreamError (..)
     , loadFromStream
@@ -17,7 +18,7 @@ packages (projects whose `geng.toml` has a `[package]` table).
 
 ## Load from file system
 
-@docs loadFromPath, LoadFromPathError
+@docs loadFromPath, loadFromPathIn, LoadFromPathError
 
 ## Bundles
 
@@ -35,6 +36,7 @@ import Compiler.ModuleName as ModuleName
 import Compiler.PackageName as PackageName exposing (PackageName)
 import Compiler.Outline as Outline
 import FileSystem
+import SemanticVersionRange exposing (SemanticVersionRange)
 import FileSystem.Path as Path exposing (Path)
 import SemanticVersion exposing (SemanticVersion)
 import Stream
@@ -68,6 +70,15 @@ For `core`, and a package with externs, the sources might include JavaScript fil
 -}
 loadFromPath : FileSystem.Permission -> Path -> Task LoadFromPathError Package
 loadFromPath fsPermission path =
+    loadFromPathIn Nothing fsPermission path
+
+
+{-| [loadFromPath](#loadFromPath) for a workspace's member, which takes the
+workspace's `geng` range when its manifest names none (geng-lang
+`workspaces.md` Dnene124).
+-}
+loadFromPathIn : Maybe SemanticVersionRange -> FileSystem.Permission -> Path -> Task LoadFromPathError Package
+loadFromPathIn inherited fsPermission path =
     FileSystem.realPath fsPermission path
         |> Task.mapError FromPathOutlineFileSystemError
         |> Task.andThen
@@ -76,7 +87,7 @@ loadFromPath fsPermission path =
                     outlinePath =
                         Path.append (Path.fromPosixString Outline.fileName) realPath
                 in
-                Outline.readFromPath fsPermission outlinePath
+                Outline.readFromPathIn inherited fsPermission outlinePath
                     |> Task.mapError
                         (\readError ->
                             when readError is

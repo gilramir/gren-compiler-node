@@ -12,6 +12,10 @@ module Compiler.Outline exposing
     --
     , ReadFromPathError (..)
     , readFromPath
+    , readFromPathIn
+    , WorkspaceOutline
+    , Manifest (..)
+    , readManifest
     , readFromString
     , readSources
     , readErrorToString
@@ -50,6 +54,15 @@ and it is what [toJson](#toJson) and [pkgJsonDecoder](#pkgJsonDecoder) speak.
 @docs Outline, AppOutline, appPlatform, runtimesFor, PkgOutline, Exposed, PackageTarget, Source, fileName, defaultSummary
 
 ## Read from disk
+
+A workspace (geng-lang `workspaces.md` Dnene124) is a `geng.toml` with a
+`[workspace]` table and no other but `[sources]`: the directories of its
+members, the `geng` range a member that names none takes, and `[sources]` that
+apply to every member. [readManifest](#readManifest) says which kind a file
+is, and [readFromPathIn](#readFromPathIn) reads a member with the range it
+inherits.
+
+@docs WorkspaceOutline, Manifest, readManifest, readFromPathIn
 
 @docs readFromPath, readFromString, readSources, ReadFromPathError, readErrorToString, findSourceFiles, FindSourceFilesError
 
@@ -252,11 +265,19 @@ type ReadFromPathError
 -}
 readFromPath : FileSystem.Permission -> Path -> Task ReadFromPathError Outline
 readFromPath fsPerm path =
+    readFromPathIn Nothing fsPerm path
+
+
+{-| [readFromPath](#readFromPath) for a workspace's member, which takes the
+workspace's `geng` range when it names none (Dnene124).
+-}
+readFromPathIn : Maybe SemanticVersionRange -> FileSystem.Permission -> Path -> Task ReadFromPathError Outline
+readFromPathIn inherited fsPerm path =
     FileSystem.readFile fsPerm path
         |> Task.mapError FromPathFileSystemError
         |> Task.andThen
             (\bytes ->
-                when Decode.fromBytes decoder bytes is
+                when Decode.fromBytes (decoderIn inherited) bytes is
                     Ok outline ->
                         Task.succeed outline
 
@@ -294,6 +315,14 @@ readErrorToString =
 
 decoder : Decoder Outline
 decoder =
+    decoderIn Nothing
+
+
+{-| A manifest's decoder, with the `geng` range a workspace member that names
+none inherits (Dnene124).
+-}
+decoderIn : Maybe SemanticVersionRange -> Decoder Outline
+decoderIn inherited =
     Decode.table
         |> Decode.andThen
             (\top ->
@@ -306,14 +335,154 @@ decoder =
                         Decode.fail "a manifest has an [application] table or a [package] table, not both"
 
                     { app = True } ->
-                        Decode.map App appDecoder
+                        Decode.map App (appDecoder inherited)
 
                     { pkg = True } ->
-                        Decode.map Pkg pkgDecoder
+                        Decode.map Pkg (pkgDecoder inherited)
 
                     _ ->
-                        Decode.fail "a manifest needs an [application] table or a [package] table"
+                        if Toml.Table.member "workspace" top then
+                            Decode.fail "this is a workspace's manifest, which lists its members and builds none of its own; run the command in a member's directory"
+
+                        else
+                            Decode.fail "a manifest needs an [application] table or a [package] table"
             )
+
+
+{-| A manifest's `geng` range, or the one a workspace member inherits when it
+names none (Dnene124). A manifest that is not a member must name one.
+-}
+gengField : Maybe SemanticVersionRange -> Decoder SemanticVersionRange
+gengField inherited =
+    when inherited is
+        Just range ->
+            Decode.optionalField "geng" compilerRangeDecoder
+                |> Decode.map (Maybe.withDefault range)
+
+        Nothing ->
+            Decode.optionalField "geng" compilerRangeDecoder
+                |> Decode.andThen
+                    (\range ->
+                        when range is
+                            Just written ->
+                                Decode.succeed written
+
+                            Nothing ->
+                                Decode.fail "geng: missing. A manifest names the Geng versions it builds with, unless it is a member of a workspace, which takes the workspace's; a workspace above this one that does not list it in members does not count"
+                    )
+
+
+{-| A workspace's manifest (geng-lang `workspaces.md` Dnene124): its members'
+directories, each relative to it and inside it; the `geng` range a member
+that names none takes; and `[sources]` that apply to every member.
+-}
+type alias WorkspaceOutline =
+    { members : Array Path
+    , gengVersion : SemanticVersionRange
+    , sources : Dict String Source
+    }
+
+
+{-| What a `geng.toml` is: a project's, an application or a package, or a
+workspace's.
+-}
+type Manifest
+    = Project Outline
+    | Workspace WorkspaceOutline
+
+
+{-| Read a `geng.toml` that may be a workspace's (Dnene124). A member is read
+here as any other project is, so one that names no `geng` is refused: read it
+with [readFromPathIn](#readFromPathIn) once its workspace is known.
+-}
+readManifest : FileSystem.Permission -> Path -> Task ReadFromPathError Manifest
+readManifest fsPerm path =
+    FileSystem.readFile fsPerm path
+        |> Task.mapError FromPathFileSystemError
+        |> Task.andThen
+            (\bytes ->
+                when Decode.fromBytes manifestDecoder bytes is
+                    Ok manifest ->
+                        Task.succeed manifest
+
+                    Err err ->
+                        Task.fail (FromPathInvalidToml err)
+            )
+
+
+manifestDecoder : Decoder Manifest
+manifestDecoder =
+    Decode.table
+        |> Decode.andThen
+            (\top ->
+                if Toml.Table.member "workspace" top then
+                    Decode.map Workspace workspaceDecoder
+
+                else
+                    -- a member's `geng` is checked when it is read as one
+                    Decode.map Project (decoderIn (Just (SemanticVersionRange.atLeast { major = 0, minor = 0, patch = 0 })))
+            )
+
+
+workspaceDecoder : Decoder WorkspaceOutline
+workspaceDecoder =
+    Decode.succeed
+        (\{} workspace sources ->
+            { members = workspace.members
+            , gengVersion = workspace.gengVersion
+            , sources = sources
+            }
+        )
+        |> Decode.andMap (onlyKeys [ "workspace", "sources" ])
+        |> Decode.andMap
+            (Decode.field "workspace"
+                (Decode.succeed (\{} members gengVersion -> { members = members, gengVersion = gengVersion })
+                    |> Decode.andMap (onlyKeys [ "members", "geng" ])
+                    |> Decode.andMap (Decode.field "members" (Decode.array memberDecoder |> Decode.andThen membersOnce))
+                    |> Decode.andMap (Decode.field "geng" compilerRangeDecoder)
+                )
+            )
+        |> Decode.andMap sourcesTableDecoder
+
+
+{-| A member's directory: relative to the workspace's manifest, and inside
+it, since the workspace is the repository it is in.
+-}
+memberDecoder : Decoder Path
+memberDecoder =
+    Decode.string
+        |> Decode.andThen
+            (\written ->
+                let
+                    path =
+                        Path.fromPosixString written
+
+                    parts =
+                        Array.pushLast (Path.filenameWithExtension path) path.directory
+                in
+                if path.root /= "" then
+                    Decode.fail ("a member is a directory inside the workspace, and " ++ written ++ " is absolute")
+
+                else if Array.member ".." parts || written == "" || written == "." then
+                    Decode.fail ("a member is a directory inside the workspace, below its manifest, and " ++ written ++ " is not")
+
+                else
+                    Decode.succeed path
+            )
+
+
+membersOnce : Array Path -> Decoder (Array Path)
+membersOnce members =
+    let
+        written =
+            Array.map Path.toPosixString members
+    in
+    when Array.findFirst (\one -> Array.length (Array.keepIf (\other -> other == one) written) > 1) written is
+        Just { value = twice } ->
+            Decode.fail ("at workspace.members: \"" ++ twice ++ "\" is listed twice")
+
+        Nothing ->
+            Decode.succeed members
 
 
 {-| Refuse a key a table does not have, naming it. A misspelt key is otherwise
@@ -338,8 +507,8 @@ onlyKeys allowed =
             )
 
 
-appDecoder : Decoder AppOutline
-appDecoder =
+appDecoder : Maybe SemanticVersionRange -> Decoder AppOutline
+appDecoder inherited =
     Decode.succeed
         (\{} application native dependencies sources ->
             { runtime = application.runtime
@@ -359,7 +528,7 @@ appDecoder =
             }
         )
         |> Decode.andMap (onlyKeys [ "application", "native", "dependencies", "sources" ])
-        |> Decode.andMap (Decode.field "application" applicationTableDecoder)
+        |> Decode.andMap (Decode.field "application" (applicationTableDecoder inherited))
         |> Decode.andMap nativeTableDecoder
         |> Decode.andMap dependenciesTableDecoder
         |> Decode.andMap sourcesTableDecoder
@@ -459,8 +628,8 @@ nameDecoder what =
             )
 
 
-applicationTableDecoder : Decoder { runtime : Runtime, target : String, sourceDirectories : Array Path, erlangLibraries : Array Path, name : Maybe String, version : Maybe SemanticVersion, supervisor : Maybe String, gengVersion : SemanticVersionRange, allowNewer : Array PackageName }
-applicationTableDecoder =
+applicationTableDecoder : Maybe SemanticVersionRange -> Decoder { runtime : Runtime, target : String, sourceDirectories : Array Path, erlangLibraries : Array Path, name : Maybe String, version : Maybe SemanticVersion, supervisor : Maybe String, gengVersion : SemanticVersionRange, allowNewer : Array PackageName }
+applicationTableDecoder inherited =
     Decode.succeed
         (\{} gengVersion runtime target sourceDirectories erlangLibraries name version supervisor allowNewer ->
             { runtime = runtime
@@ -475,7 +644,7 @@ applicationTableDecoder =
             }
         )
         |> Decode.andMap (onlyKeys [ "geng", "runtime", "target", "source-directories", "erlang-libraries", "name", "version", "supervisor", "allow-newer" ])
-        |> Decode.andMap (Decode.field "geng" compilerRangeDecoder)
+        |> Decode.andMap (gengField inherited)
         |> Decode.andMap (Decode.field "runtime" runtimeDecoder)
         |> Decode.andMap (Decode.optionalField "target" (Decode.string |> Decode.andThen oneTarget))
         |> Decode.andMap (Decode.optionalField "source-directories" (Decode.array srcDirDecoder))
@@ -655,8 +824,8 @@ appPlatform app =
         |> Maybe.withDefault Platform.Common
 
 
-pkgDecoder : Decoder PkgOutline
-pkgDecoder =
+pkgDecoder : Maybe SemanticVersionRange -> Decoder PkgOutline
+pkgDecoder inherited =
     Decode.succeed
         (\{} package platform exposed native dependencies sources tests ->
             { runtime = platform.runtime
@@ -676,7 +845,7 @@ pkgDecoder =
             }
         )
         |> Decode.andMap (onlyKeys [ "package", "platform", "modules", "native", "dependencies", "sources", "test-dependencies", "test" ])
-        |> Decode.andMap (Decode.field "package" packageTableDecoder)
+        |> Decode.andMap (Decode.field "package" (packageTableDecoder inherited))
         |> Decode.andMap (Decode.field "platform" platformTableDecoder)
         |> Decode.andMap (Decode.at [ "modules", "exposed" ] exposedDecoder)
         |> Decode.andMap
@@ -739,14 +908,15 @@ testsDecoder =
 
 
 packageTableDecoder :
-    Decoder
+    Maybe SemanticVersionRange
+    -> Decoder
         { name : PackageName
         , summary : String
         , license : License
         , version : SemanticVersion
         , gengVersion : SemanticVersionRange
         }
-packageTableDecoder =
+packageTableDecoder inherited =
     Decode.succeed
         (\{} name version summary license gengVersion ->
             { name = name
@@ -761,7 +931,7 @@ packageTableDecoder =
         |> Decode.andMap (Decode.field "version" versionDecoder)
         |> Decode.andMap (Decode.optionalField "summary" summaryDecoder)
         |> Decode.andMap (Decode.field "license" licenseDecoder)
-        |> Decode.andMap (Decode.field "geng" compilerRangeDecoder)
+        |> Decode.andMap (gengField inherited)
 
 
 {-| A package's summary, which the backend's outline holds to fewer than 80
