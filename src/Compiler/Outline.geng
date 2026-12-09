@@ -1738,8 +1738,8 @@ exposedModulesEncoder exposed =
 The shape is `gren.json`'s, which is what the backend decodes, and nothing in it
 is read by a person. An application's dependencies there are the versions
 chosen for them, so the chosen versions are passed in: the ones the application
-lists become `direct` and the rest `indirect`. A package's are its ranges, and
-it ignores the versions.
+lists become `direct` and the rest `indirect`. A package's are its ranges, but
+for one written `"workspace"`, which is the version chosen for it.
 -}
 toJson : Dict String SemanticVersion -> Outline -> Encode.Value
 toJson chosen outline =
@@ -1785,7 +1785,26 @@ toJson chosen outline =
                 , { key = "version", value = SemanticVersion.toJson pkg.version }
                 , { key = "exposed-modules", value = exposedModulesEncoder pkg.exposedModules }
                 , { key = "gren-version", value = SemanticVersionRange.toJson pkg.gengVersion }
-                , { key = "dependencies", value = Encode.dict identity SemanticVersionRange.toJson pkg.dependencies }
+                , { key = "dependencies"
+                  , value =
+                    -- a dependency written "workspace" is the version the
+                    -- build chose for it, as a range the backend reads
+                    -- (geng-lang `workspaces.md` Dnene145)
+                    Encode.dict identity SemanticVersionRange.toJson
+                        (Dict.map
+                            (\name range ->
+                                if Array.member name pkg.fromWorkspace then
+                                    SemanticVersionRange.fromExact
+                                        (Dict.get name chosen
+                                            |> Maybe.withDefault (SemanticVersionRange.lowerBound range)
+                                        )
+
+                                else
+                                    range
+                            )
+                            pkg.dependencies
+                        )
+                  }
                 ]
                     ++ (when pkg.target is
                             Nothing ->
