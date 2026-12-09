@@ -154,6 +154,9 @@ type alias AppOutline =
     , allowNewer : Array PackageName
     , dependencies : Dict String SemanticVersionRange
     , sources : Dict String Source
+    -- the dependencies written "workspace": other members of its workspace
+    -- (geng-lang `workspaces.md` Dnene145)
+    , fromWorkspace : Array String
     }
 
 
@@ -193,6 +196,11 @@ type alias PkgOutline =
     , sources : Dict String Source
     , testDependencies : Dict String SemanticVersionRange
     , testRuntimes : Array Runtime
+    -- whether the manifest names a version: one that does not is 0.0.0, and
+    -- is not to be published (Dnene145)
+    , versioned : Bool
+    -- the dependencies and test dependencies written "workspace" (Dnene145)
+    , fromWorkspace : Array String
     }
 
 
@@ -523,14 +531,15 @@ appDecoder inherited =
             , subsystem = Maybe.withDefault "console" native.subsystem
             , gengVersion = application.gengVersion
             , allowNewer = application.allowNewer
-            , dependencies = dependencies
+            , dependencies = dependencies.ranges
             , sources = sources
+            , fromWorkspace = dependencies.members
             }
         )
         |> Decode.andMap (onlyKeys [ "application", "native", "dependencies", "sources" ])
         |> Decode.andMap (Decode.field "application" (applicationTableDecoder inherited))
         |> Decode.andMap nativeTableDecoder
-        |> Decode.andMap dependenciesTableDecoder
+        |> Decode.andMap (dependenciesTableDecoder inherited)
         |> Decode.andMap sourcesTableDecoder
         |> Decode.andThen nativeOnNative
 
@@ -838,10 +847,12 @@ pkgDecoder inherited =
             , pkgConfig = native.pkgConfig
             , libraries = native.libraries
             , gengVersion = package.gengVersion
-            , dependencies = dependencies
+            , dependencies = dependencies.ranges
             , sources = sources
-            , testDependencies = tests.dependencies
+            , testDependencies = tests.dependencies.ranges
             , testRuntimes = tests.runtimes
+            , versioned = package.versioned
+            , fromWorkspace = dependencies.members ++ tests.dependencies.members
             }
         )
         |> Decode.andMap (onlyKeys [ "package", "platform", "modules", "native", "dependencies", "sources", "test-dependencies", "test" ])
@@ -860,9 +871,9 @@ pkgDecoder inherited =
                                 Decode.succeed native
                     )
             )
-        |> Decode.andMap dependenciesTableDecoder
+        |> Decode.andMap (dependenciesTableDecoder inherited)
         |> Decode.andMap sourcesTableDecoder
-        |> Decode.andMap testsDecoder
+        |> Decode.andMap (testsDecoder inherited)
         |> Decode.andThen
             (\pkg ->
                 when Array.findFirst (\name -> Dict.member name pkg.dependencies) (Dict.keys pkg.testDependencies) is
@@ -878,12 +889,12 @@ pkgDecoder inherited =
 (geng-lang `workspaces.md` Dnene123): each runtime one the compiler builds
 for, and each once.
 -}
-testsDecoder : Decoder { dependencies : Dict String SemanticVersionRange, runtimes : Array Runtime }
-testsDecoder =
+testsDecoder : Maybe SemanticVersionRange -> Decoder { dependencies : Dependencies, runtimes : Array Runtime }
+testsDecoder inherited =
     Decode.succeed (\dependencies runtimes -> { dependencies = dependencies, runtimes = runtimes })
         |> Decode.andMap
-            (Decode.optionalField "test-dependencies" dependenciesDecoder
-                |> Decode.map (Maybe.withDefault Dict.empty)
+            (Decode.optionalField "test-dependencies" (dependenciesDecoder inherited)
+                |> Decode.map (Maybe.withDefault { ranges = Dict.empty, members = [] })
             )
         |> Decode.andMap
             (Decode.optionalField "test"
@@ -914,6 +925,7 @@ packageTableDecoder :
         , summary : String
         , license : License
         , version : SemanticVersion
+        , versioned : Bool
         , gengVersion : SemanticVersionRange
         }
 packageTableDecoder inherited =
@@ -922,13 +934,16 @@ packageTableDecoder inherited =
             { name = name
             , summary = Maybe.withDefault "" summary
             , license = license
-            , version = version
+            -- a package that names no version is 0.0.0, and is not to be
+            -- published (geng-lang `workspaces.md` Dnene145)
+            , version = Maybe.withDefault { major = 0, minor = 0, patch = 0 } version
+            , versioned = version /= Nothing
             , gengVersion = gengVersion
             }
         )
         |> Decode.andMap (onlyKeys [ "name", "version", "summary", "license", "geng" ])
         |> Decode.andMap (Decode.field "name" packageNameDecoder)
-        |> Decode.andMap (Decode.field "version" versionDecoder)
+        |> Decode.andMap (Decode.optionalField "version" versionDecoder)
         |> Decode.andMap (Decode.optionalField "summary" summaryDecoder)
         |> Decode.andMap (Decode.field "license" licenseDecoder)
         |> Decode.andMap (gengField inherited)
@@ -1057,18 +1072,55 @@ packageTargetDecoder =
         ]
 
 
-dependenciesTableDecoder : Decoder (Dict String SemanticVersionRange)
-dependenciesTableDecoder =
-    Decode.optionalField "dependencies" dependenciesDecoder
-        |> Decode.map (Maybe.withDefault Dict.empty)
+{-| A dependency table: each package's range, and the packages written
+`"workspace"`, which are members of the manifest's workspace (geng-lang
+`workspaces.md` Dnene145). A workspace member's dependency on another is
+always the member at its path, so it names no range, and is read as one
+that every version is in.
+-}
+type alias Dependencies =
+    { ranges : Dict String SemanticVersionRange
+    , members : Array String
+    }
+
+
+type DependencyValue
+    = Ranged SemanticVersionRange
+    | Member
+
+
+dependenciesTableDecoder : Maybe SemanticVersionRange -> Decoder Dependencies
+dependenciesTableDecoder inherited =
+    Decode.optionalField "dependencies" (dependenciesDecoder inherited)
+        |> Decode.map (Maybe.withDefault { ranges = Dict.empty, members = [] })
 
 
 {-| A dependency table, whose every key has to be a package identifier and every
 value a range.
 -}
-dependenciesDecoder : Decoder (Dict String SemanticVersionRange)
-dependenciesDecoder =
-    Decode.dict rangeDecoder
+dependenciesDecoder : Maybe SemanticVersionRange -> Decoder Dependencies
+dependenciesDecoder inherited =
+    Decode.dict
+        (Decode.string
+            |> Decode.andThen
+                (\value ->
+                    if value == "workspace" then
+                        when inherited is
+                            Just _ ->
+                                Decode.succeed Member
+
+                            Nothing ->
+                                Decode.fail "\"workspace\" names another member of this manifest's workspace, and this manifest is not a member of one: write the range of versions it works with, like 1.0.0 <= v < 2.0.0"
+
+                    else
+                        when rangeFromString value is
+                            Just range ->
+                                Decode.succeed (Ranged range)
+
+                            Nothing ->
+                                Decode.fail ("\"" ++ value ++ "\" is not a version range, like 1.0.0 <= v < 2.0.0, or \"workspace\" for a member of the manifest's workspace")
+                )
+        )
         |> Decode.andThen
             (\deps ->
                 when Array.findFirst (\key -> PackageName.fromString key == Nothing) (Dict.keys deps) is
@@ -1076,7 +1128,21 @@ dependenciesDecoder =
                         Decode.fail ("\"" ++ badKey ++ "\" is not a package identifier")
 
                     Nothing ->
-                        Decode.succeed deps
+                        Decode.succeed
+                            (Dict.foldl
+                                (\name value acc ->
+                                    when value is
+                                        Ranged range ->
+                                            { acc | ranges = Dict.set name range acc.ranges }
+
+                                        Member ->
+                                            { ranges = Dict.set name (SemanticVersionRange.atLeast { major = 0, minor = 0, patch = 0 }) acc.ranges
+                                            , members = Array.pushLast name acc.members
+                                            }
+                                )
+                                { ranges = Dict.empty, members = [] }
+                                deps
+                            )
             )
 
 
@@ -1233,13 +1299,10 @@ allowNewerDecoder =
 
 {-| A dependency's range, which has both bounds.
 -}
-rangeDecoder : Decoder SemanticVersionRange
-rangeDecoder =
-    fromStringDecoder "a version range, like 1.0.0 <= v < 2.0.0,"
-        (\value ->
-            SemanticVersionRange.fromString value
-                |> Maybe.keepIf (\range -> SemanticVersionRange.upperBound range /= Nothing)
-        )
+rangeFromString : String -> Maybe SemanticVersionRange
+rangeFromString value =
+    SemanticVersionRange.fromString value
+        |> Maybe.keepIf (\range -> SemanticVersionRange.upperBound range /= Nothing)
 
 
 {-| The `geng` field's range of compilers, which may leave the upper bound off:
@@ -1434,12 +1497,28 @@ toToml outline =
             key ++ " = " ++ value ++ "\n"
 
         dependencies deps =
-            "\n[dependencies]\n"
-                ++ (Dict.foldl
-                        (\name range acc -> acc ++ line (quote name) (quote (SemanticVersionRange.toString range)))
-                        ""
-                        deps
-                   )
+            "\n[dependencies]\n" ++ entries deps
+
+        -- a member of the workspace is written "workspace" (Dnene145)
+        entries deps =
+            Dict.foldl
+                (\name range acc ->
+                    if Array.member name members then
+                        acc ++ line (quote name) (quote "workspace")
+
+                    else
+                        acc ++ line (quote name) (quote (SemanticVersionRange.toString range))
+                )
+                ""
+                deps
+
+        members =
+            when outline is
+                App app ->
+                    app.fromWorkspace
+
+                Pkg pkg ->
+                    pkg.fromWorkspace
 
 
         stringArray values =
@@ -1491,7 +1570,7 @@ toToml outline =
         Pkg pkg ->
             "[package]\n"
                 ++ line "name" (quote (PackageName.toString pkg.name))
-                ++ line "version" (quote (SemanticVersion.toString pkg.version))
+                ++ (if pkg.versioned then line "version" (quote (SemanticVersion.toString pkg.version)) else "")
                 ++ line "summary" (quote pkg.summary)
                 ++ line "license" (quote (License.toString pkg.license))
                 ++ line "geng" (quote (SemanticVersionRange.toString pkg.gengVersion))
@@ -1514,11 +1593,7 @@ toToml outline =
                         ""
 
                     else
-                        "\n[test-dependencies]\n"
-                            ++ Dict.foldl
-                                (\name range acc -> acc ++ line (quote name) (quote (SemanticVersionRange.toString range)))
-                                ""
-                                pkg.testDependencies
+                        "\n[test-dependencies]\n" ++ entries pkg.testDependencies
                    )
                 ++ (if Array.isEmpty pkg.testRuntimes then
                         ""
@@ -1624,6 +1699,8 @@ pkgJsonDecoder =
             , sources = Dict.empty
             , testDependencies = Dict.empty
             , testRuntimes = []
+            , versioned = True
+            , fromWorkspace = []
             }
         )
         (Json.Decode.field "platform" Platform.jsonDecoder)
