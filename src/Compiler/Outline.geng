@@ -154,6 +154,11 @@ for, which a build refuses when it needs the package (D319). Its `target` is
 what it declares, if it declares one; what its externs serve is derived by the
 backend and checked against it (D318).
 
+`testDependencies` and `testRuntimes` are its `[test-dependencies]` and its
+`[test]` table's `runtimes` (geng-lang `workspaces.md` Dnene123): what only
+`geng test` reads, building the modules in its `tests/` against the package.
+A package that depends on this one never sees them.
+
 `pkgConfig` is its `[native]` table's `pkg-config`: the `pkg-config` modules its
 `src/Ext/*.c` needs. A native build compiles that C with their `--cflags` and
 links their `--libs` after every object (geng-lang D890). `libraries` is the
@@ -173,6 +178,8 @@ type alias PkgOutline =
     , gengVersion : SemanticVersionRange
     , dependencies : Dict String SemanticVersionRange
     , sources : Dict String Source
+    , testDependencies : Dict String SemanticVersionRange
+    , testRuntimes : Array Runtime
     }
 
 
@@ -651,7 +658,7 @@ appPlatform app =
 pkgDecoder : Decoder PkgOutline
 pkgDecoder =
     Decode.succeed
-        (\{} package platform exposed native dependencies sources ->
+        (\{} package platform exposed native dependencies sources tests ->
             { runtime = platform.runtime
             , target = platform.target
             , name = package.name
@@ -664,9 +671,11 @@ pkgDecoder =
             , gengVersion = package.gengVersion
             , dependencies = dependencies
             , sources = sources
+            , testDependencies = tests.dependencies
+            , testRuntimes = tests.runtimes
             }
         )
-        |> Decode.andMap (onlyKeys [ "package", "platform", "modules", "native", "dependencies", "sources" ])
+        |> Decode.andMap (onlyKeys [ "package", "platform", "modules", "native", "dependencies", "sources", "test-dependencies", "test" ])
         |> Decode.andMap (Decode.field "package" packageTableDecoder)
         |> Decode.andMap (Decode.field "platform" platformTableDecoder)
         |> Decode.andMap (Decode.at [ "modules", "exposed" ] exposedDecoder)
@@ -684,6 +693,49 @@ pkgDecoder =
             )
         |> Decode.andMap dependenciesTableDecoder
         |> Decode.andMap sourcesTableDecoder
+        |> Decode.andMap testsDecoder
+        |> Decode.andThen
+            (\pkg ->
+                when Array.findFirst (\name -> Dict.member name pkg.dependencies) (Dict.keys pkg.testDependencies) is
+                    Just { value = twice } ->
+                        Decode.fail ("at test-dependencies: \"" ++ twice ++ "\" is in [dependencies] too; the tests see a package's dependencies already, so list it once")
+
+                    Nothing ->
+                        Decode.succeed pkg
+            )
+
+
+{-| A package's `[test-dependencies]` and its `[test]` table's `runtimes`
+(geng-lang `workspaces.md` Dnene123): each runtime one the compiler builds
+for, and each once.
+-}
+testsDecoder : Decoder { dependencies : Dict String SemanticVersionRange, runtimes : Array Runtime }
+testsDecoder =
+    Decode.succeed (\dependencies runtimes -> { dependencies = dependencies, runtimes = runtimes })
+        |> Decode.andMap
+            (Decode.optionalField "test-dependencies" dependenciesDecoder
+                |> Decode.map (Maybe.withDefault Dict.empty)
+            )
+        |> Decode.andMap
+            (Decode.optionalField "test"
+                (Decode.succeed (\{} runtimes -> runtimes)
+                    |> Decode.andMap (onlyKeys [ "runtimes" ])
+                    |> Decode.andMap
+                        (Decode.optionalField "runtimes" (Decode.array runtimeDecoder)
+                            |> Decode.map (Maybe.withDefault [])
+                        )
+                )
+                |> Decode.map (Maybe.withDefault [])
+                |> Decode.andThen
+                    (\runtimes ->
+                        when Array.findFirst (\runtime -> Array.length (Array.keepIf (\other -> other == runtime) runtimes) > 1) runtimes is
+                            Just { value = twice } ->
+                                Decode.fail ("at test.runtimes: \"" ++ Runtime.toString twice ++ "\" is listed twice")
+
+                            Nothing ->
+                                Decode.succeed runtimes
+                    )
+            )
 
 
 packageTableDecoder :
@@ -1033,7 +1085,7 @@ compilerRangeDecoder =
 
 licenseDecoder : Decoder License
 licenseDecoder =
-    fromStringDecoder "an OSI approved SPDX license identifier" License.fromString
+    fromStringDecoder "an OSI approved SPDX license identifier, or UNLICENSED" License.fromString
 
 
 fromStringDecoder : String -> (String -> Maybe a) -> Decoder a
@@ -1288,6 +1340,22 @@ toToml outline =
                    )
                 ++ native pkg.pkgConfig pkg.libraries "console"
                 ++ dependencies pkg.dependencies
+                ++ (if Dict.isEmpty pkg.testDependencies then
+                        ""
+
+                    else
+                        "\n[test-dependencies]\n"
+                            ++ Dict.foldl
+                                (\name range acc -> acc ++ line (quote name) (quote (SemanticVersionRange.toString range)))
+                                ""
+                                pkg.testDependencies
+                   )
+                ++ (if Array.isEmpty pkg.testRuntimes then
+                        ""
+
+                    else
+                        "\n[test]\n" ++ line "runtimes" (stringArray (Array.map Runtime.toString pkg.testRuntimes))
+                   )
 
 
 {-| A TOML basic string.
@@ -1384,6 +1452,8 @@ pkgJsonDecoder =
             , gengVersion = gengVersion
             , dependencies = dependencies
             , sources = Dict.empty
+            , testDependencies = Dict.empty
+            , testRuntimes = []
             }
         )
         (Json.Decode.field "platform" Platform.jsonDecoder)
