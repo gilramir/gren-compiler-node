@@ -1421,7 +1421,7 @@ isKernelCode path =
 
 
 {-| A `js` extern's implementation, `Ext/<Module>.js` under a source directory
-(`ffi.md` F1, D198). It is read with the Gren sources, under the module name
+(`ffi.md` F1, D198). It is read with the Geng sources, under the module name
 `Ext.<Module>`, the way kernel code is read under `Gren.Kernel.<Module>`.
 -}
 isExternCode : Path -> Bool
