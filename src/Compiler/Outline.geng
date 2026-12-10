@@ -1138,13 +1138,17 @@ isKernelCode path =
 {-| A `js` extern's implementation, `Ext/<Module>.js` under a source directory
 (`ffi.md` F1, D198). It is read with the Gren sources, under the module name
 `Ext.<Module>`, the way kernel code is read under `Gren.Kernel.<Module>`.
+
+Its simulation, `Ext/Sim/<Module>.js`, which a `--simulate` build takes
+instead for an extern that returns a `Task`, is read the same way, as
+`Ext.Sim.<Module>` (geng-lang `m4-simulation.md` §SM12, Dgmk63).
 -}
 isExternCode : Path -> Bool
 isExternCode path =
     if path.extension == "js" then
         when Path.parentPath path is
             Just parent ->
-                parent == externCodePrefixPath
+                parent == externCodePrefixPath || parent == simulationCodePrefixPath
 
             Nothing ->
                 False
@@ -1156,6 +1160,11 @@ isExternCode path =
 externCodePrefixPath : Path
 externCodePrefixPath =
     Path.fromPosixString "Ext"
+
+
+simulationCodePrefixPath : Path
+simulationCodePrefixPath =
+    Path.fromPosixString "Ext/Sim"
 
 
 kernelCodePrefixPath : Path
