@@ -1344,6 +1344,7 @@ type FindSourceFilesError
     = FileSystemError FileSystem.Error
     | FilePathInvalidModuleName { path : Path, inferredModuleName : String }
     | FileContentNotValidString Path
+    | SourceLinkNotFollowed { link : Path, reason : String }
 
 
 {-| Find the source files of a given project.
@@ -1376,34 +1377,108 @@ findSourceFilesHelp fsPerm local root =
         |> Task.andThen
             (\paths ->
                 paths
-                    |> Array.mapAndKeepJust
-                        (\entry ->
-                            when entry.entityType is
-                                FileSystem.Directory ->
-                                    Just <| findSourceFilesHelp fsPerm (Path.append entry.path local) (Path.append entry.path root)
-
-                                FileSystem.File ->
-                                    let
-                                        fullLocalPath =
-                                            Path.append entry.path local
-                                    in
-                                    if entry.path.extension == "geng" || isKernelCode fullLocalPath || isExternCode fullLocalPath then
-                                        Just <|
-                                            Task.succeed
-                                                [ { absolute = Path.append entry.path root
-                                                  , relative = fullLocalPath
-                                                  }
-                                                ]
-
-                                    else
-                                        Nothing
-
-                                _ ->
-                                    Nothing
-                        )
+                    |> Array.mapAndKeepJust (\entry -> sourceEntry fsPerm local root entry.path entry.entityType)
                     |> Task.concurrent
                     |> Task.map Array.flatten
             )
+
+
+{-| One entry of a source directory. A link is followed, to a file or a
+directory, as if its target stood there: a source tree may hold a module
+that lives elsewhere. A link that cannot be followed, to nothing or to a
+directory that holds it, is an error that names it, never skipped.
+-}
+sourceEntry : FileSystem.Permission -> Path -> Path -> Path -> FileSystem.EntityType -> Maybe (Task FindSourceFilesError (Array { absolute : Path, relative : Path }))
+sourceEntry fsPerm local root name entityType =
+    let
+        absolute =
+            Path.append name root
+
+        fullLocalPath =
+            Path.append name local
+    in
+    when entityType is
+        FileSystem.Directory ->
+            Just <| findSourceFilesHelp fsPerm fullLocalPath absolute
+
+        FileSystem.File ->
+            if name.extension == "geng" || isKernelCode fullLocalPath || isExternCode fullLocalPath then
+                Just <|
+                    Task.succeed
+                        [ { absolute = absolute
+                          , relative = fullLocalPath
+                          }
+                        ]
+
+            else
+                Nothing
+
+        FileSystem.Symlink ->
+            Just <|
+                (FileSystem.metadata fsPerm { resolveLink = True } absolute
+                    |> Task.map Just
+                    |> Task.onError
+                        (\err ->
+                            -- A broken link is an error only where a module was
+                            -- meant: an editor's lock file (Emacs's `.#Main.geng`)
+                            -- is a link to nothing beside the file it locks.
+                            if name.extension == "geng" && not (String.startsWith ".#" (Path.toPosixString name)) then
+                                Task.fail <| SourceLinkNotFollowed { link = absolute, reason = FileSystem.errorToString err }
+
+                            else
+                                Task.succeed Nothing
+                        )
+                    |> Task.andThen
+                        (\found ->
+                            when Maybe.map (\m -> m.entityType) found is
+                                Nothing ->
+                                    Task.succeed []
+
+                                Just FileSystem.Directory ->
+                                    linkLoops fsPerm absolute
+                                        |> Task.andThen
+                                            (\loops ->
+                                                if loops then
+                                                    Task.fail <|
+                                                        SourceLinkNotFollowed
+                                                            { link = absolute
+                                                            , reason = "it leads to a directory that holds it, so its files would be found without end"
+                                                            }
+
+                                                else
+                                                    findSourceFilesHelp fsPerm fullLocalPath absolute
+                                            )
+
+                                Just FileSystem.File ->
+                                    sourceEntry fsPerm local root name FileSystem.File
+                                        |> Maybe.withDefault (Task.succeed [])
+
+                                Just _ ->
+                                    Task.succeed []
+                        )
+                )
+
+        _ ->
+            Nothing
+
+
+{-| Whether a link to a directory leads to one of the directories that hold
+it: the link's real target is a prefix of its own real parent.
+-}
+linkLoops : FileSystem.Permission -> Path -> Task FindSourceFilesError Bool
+linkLoops fsPerm link =
+    let
+        real path =
+            FileSystem.realPath fsPerm path
+                |> Task.map (\p -> Path.toPosixString p ++ "/")
+                |> Task.mapError (\err -> SourceLinkNotFollowed { link = link, reason = FileSystem.errorToString err })
+    in
+    when Path.parentPath link is
+        Nothing ->
+            Task.succeed False
+
+        Just parent ->
+            Task.map2 (\target home -> String.startsWith target home) (real link) (real parent)
 
 
 isKernelCode : Path -> Bool
