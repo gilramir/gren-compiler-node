@@ -10,8 +10,7 @@ module Compiler.Lock exposing
     )
 
 
-{-| `geng.lock`: the versions a project was built with, and where each came from
-(Geng's `packaging.md` K8 and K9).
+{-| `geng.lock`: the versions a project was built with, and where each came from.
 
     # Written by geng from geng.toml. ...
     lock-version = 1
