@@ -1,6 +1,8 @@
 module Compiler.Outline exposing
     ( Outline (..)
     , AppOutline
+    , NativeFlags
+    , noNativeFlags
     , appPlatform
     , runtimesFor
     , PkgOutline
@@ -130,8 +132,10 @@ application's own `src/Ext/*.c` needs, as a package's is (geng-lang D890, D891).
 `pkg-config` module names, such as Windows' `gdi32`, each linked as
 `-l<name>` (geng-lang Dnene36). `subsystem` is `"console"` or `"gui"`: on
 Windows a `gui` program is linked for the GUI subsystem, so that no console
-opens beside it (Dnene37); elsewhere it is not read. Only a `native`
-application may have any of them.
+opens beside it (Dnene37); elsewhere it is not read. `nativeFlags` is the
+rest of the table, how its own C and C++ are compiled and linked (geng-lang
+Dgmk70, [NativeFlags](#NativeFlags)). Only a `native` application may have
+any of them.
 
 `allowNewer` is its `allow-newer`: the packages whose `geng` range's upper
 bound the application overrules, because its author has checked that they
@@ -149,6 +153,7 @@ type alias AppOutline =
     , supervisor : Maybe String
     , pkgConfig : Array String
     , libraries : Array String
+    , nativeFlags : NativeFlags
     , subsystem : String
     , gengVersion : SemanticVersionRange
     , allowNewer : Array PackageName
@@ -178,8 +183,9 @@ A package that depends on this one never sees them.
 `pkgConfig` is its `[native]` table's `pkg-config`: the `pkg-config` modules its
 `src/Ext/*.c` needs. A native build compiles that C with their `--cflags` and
 links their `--libs` after every object (geng-lang D890). `libraries` is the
-table's system libraries, linked as `-l<name>` after them (Dnene36). A build
-for any other target does not read either.
+table's system libraries, linked as `-l<name>` after them (Dnene36).
+`nativeFlags` is the rest of the table (Dgmk70). A build for any other target
+does not read any of them.
 -}
 type alias PkgOutline =
     { runtime : Runtime
@@ -191,6 +197,7 @@ type alias PkgOutline =
     , exposedModules : Exposed
     , pkgConfig : Array String
     , libraries : Array String
+    , nativeFlags : NativeFlags
     , gengVersion : SemanticVersionRange
     , dependencies : Dict String SemanticVersionRange
     , sources : Dict String Source
@@ -515,6 +522,36 @@ onlyKeys allowed =
             )
 
 
+{-| How a native build compiles and links a package's own C and C++, past
+`pkg-config` and `libraries` (geng-lang `ffi.md` F9, Dgmk70): the `[native]`
+table's `include-directories` and `library-directories`, relative to the
+manifest, each passed as `-I` or `-L` with the package's directory in front;
+and its `c-flags`, `cxx-flags` and `link-flags`, passed as they are, the
+first two to its C and its C++ after every flag of the build's own, the last
+to the link after every object. A package with any of them is compiled on its
+own, as one with `pkg-config` modules is, so that its flags reach its C and
+no one else's.
+-}
+type alias NativeFlags =
+    { includeDirectories : Array Path
+    , libraryDirectories : Array Path
+    , cFlags : Array String
+    , cxxFlags : Array String
+    , linkFlags : Array String
+    }
+
+
+{-| A `[native]` table with none of [NativeFlags](#NativeFlags)' keys. -}
+noNativeFlags : NativeFlags
+noNativeFlags =
+    { includeDirectories = [], libraryDirectories = [], cFlags = [], cxxFlags = [], linkFlags = [] }
+
+
+hasNativeFlags : NativeFlags -> Bool
+hasNativeFlags flags =
+    flags /= noNativeFlags
+
+
 appDecoder : Maybe SemanticVersionRange -> Decoder AppOutline
 appDecoder inherited =
     Decode.succeed
@@ -528,6 +565,7 @@ appDecoder inherited =
             , supervisor = application.supervisor
             , pkgConfig = native.pkgConfig
             , libraries = native.libraries
+            , nativeFlags = native.flags
             , subsystem = Maybe.withDefault "console" native.subsystem
             , gengVersion = application.gengVersion
             , allowNewer = application.allowNewer
@@ -550,7 +588,7 @@ is told so, as `erlang-libraries` is told off the BEAM (D418).
 -}
 nativeOnNative : AppOutline -> Decoder AppOutline
 nativeOnNative app =
-    if app.target == "native" || (Array.isEmpty app.pkgConfig && Array.isEmpty app.libraries && app.subsystem == "console") then
+    if app.target == "native" || (Array.isEmpty app.pkgConfig && Array.isEmpty app.libraries && not (hasNativeFlags app.nativeFlags) && app.subsystem == "console") then
         Decode.succeed app
 
     else
@@ -562,14 +600,17 @@ nativeOnNative app =
 
 
 {-| The `[native]` table, if there is one: its `pkg-config` modules (geng-lang
-D890), its system `libraries` (Dnene36) and its `subsystem` (Dnene37). A
+D890), its system `libraries` (Dnene36), its `subsystem` (Dnene37) and its
+[NativeFlags](#NativeFlags) (Dgmk70). A
 module or library name is what `pkg-config` and the linker read as one, and
 one that starts with `-` would be read as an option, so letters, digits and
 `._+-`, starting with a letter or digit, are the names allowed. A name given
 twice is refused, being a mistake that says nothing. A subsystem is
-`"console"` or `"gui"`.
+`"console"` or `"gui"`. A directory is relative to the manifest, since a
+package's is wherever it was fetched to, and a flag is any text but none:
+each is one argument, so `-isystem` and its directory are two.
 -}
-nativeTableDecoder : Decoder { pkgConfig : Array String, libraries : Array String, subsystem : Maybe String }
+nativeTableDecoder : Decoder { pkgConfig : Array String, libraries : Array String, subsystem : Maybe String, flags : NativeFlags }
 nativeTableDecoder =
     let
         once what names =
@@ -590,15 +631,69 @@ nativeTableDecoder =
                         else
                             Decode.fail ("\"" ++ s ++ "\" is not a subsystem: it is \"console\" or \"gui\"")
                     )
+
+        directories key =
+            Decode.optionalField key (Decode.array (nativeDirDecoder key))
+                |> Decode.map (Maybe.withDefault [])
+
+        flags key =
+            Decode.optionalField key (Decode.array (flagDecoder key))
+                |> Decode.map (Maybe.withDefault [])
     in
     Decode.optionalField "native"
-        (Decode.succeed (\{} modules libraries subsystem -> { pkgConfig = Maybe.withDefault [] modules, libraries = Maybe.withDefault [] libraries, subsystem = subsystem })
-            |> Decode.andMap (onlyKeys [ "pkg-config", "libraries", "subsystem" ])
+        (Decode.succeed
+            (\{} modules libraries subsystem includes libraryDirs cFlags cxxFlags linkFlags ->
+                { pkgConfig = Maybe.withDefault [] modules
+                , libraries = Maybe.withDefault [] libraries
+                , subsystem = subsystem
+                , flags = { includeDirectories = includes, libraryDirectories = libraryDirs, cFlags = cFlags, cxxFlags = cxxFlags, linkFlags = linkFlags }
+                }
+            )
+            |> Decode.andMap (onlyKeys [ "pkg-config", "libraries", "subsystem", "include-directories", "library-directories", "c-flags", "cxx-flags", "link-flags" ])
             |> Decode.andMap (Decode.optionalField "pkg-config" (Decode.array pkgConfigModuleDecoder |> Decode.andThen (once "pkg-config")))
             |> Decode.andMap (Decode.optionalField "libraries" (Decode.array (nameDecoder "a library") |> Decode.andThen (once "libraries")))
             |> Decode.andMap (Decode.optionalField "subsystem" subsystemDecoder)
+            |> Decode.andMap (directories "include-directories")
+            |> Decode.andMap (directories "library-directories")
+            |> Decode.andMap (flags "c-flags")
+            |> Decode.andMap (flags "cxx-flags")
+            |> Decode.andMap (flags "link-flags")
         )
-        |> Decode.map (Maybe.withDefault { pkgConfig = [], libraries = [], subsystem = Nothing })
+        |> Decode.map (Maybe.withDefault { pkgConfig = [], libraries = [], subsystem = Nothing, flags = noNativeFlags })
+
+
+{-| A `[native]` directory: relative to the manifest (Dgmk70). -}
+nativeDirDecoder : String -> Decoder Path
+nativeDirDecoder key =
+    Decode.string
+        |> Decode.andThen
+            (\text ->
+                let
+                    path =
+                        Path.fromPosixString text
+                in
+                if text == "" then
+                    Decode.fail (key ++ " has an empty directory")
+
+                else if path.root /= "" then
+                    Decode.fail (key ++ " is relative to the manifest, and " ++ text ++ " is absolute: a directory outside the package goes in c-flags or link-flags, as -I or -L")
+
+                else
+                    Decode.succeed path
+            )
+
+
+flagDecoder : String -> Decoder String
+flagDecoder key =
+    Decode.string
+        |> Decode.andThen
+            (\flag ->
+                if String.trim flag == "" then
+                    Decode.fail (key ++ " has an empty flag")
+
+                else
+                    Decode.succeed flag
+            )
 
 
 pkgConfigModuleDecoder : Decoder String
@@ -846,6 +941,7 @@ pkgDecoder inherited =
             , exposedModules = exposed
             , pkgConfig = native.pkgConfig
             , libraries = native.libraries
+            , nativeFlags = native.flags
             , gengVersion = package.gengVersion
             , dependencies = dependencies.ranges
             , sources = sources
@@ -1608,15 +1704,24 @@ toToml outline =
         stringArray values =
             "[" ++ String.join ", " (Array.map quote values) ++ "]"
 
-        native modules libraries subsystem =
-            if Array.isEmpty modules && Array.isEmpty libraries && subsystem == "console" then
+        native modules libraries subsystem flags =
+            let
+                list key values =
+                    if Array.isEmpty values then "" else line key (stringArray values)
+            in
+            if Array.isEmpty modules && Array.isEmpty libraries && subsystem == "console" && not (hasNativeFlags flags) then
                 ""
 
             else
                 "\n[native]\n"
-                    ++ (if Array.isEmpty modules then "" else line "pkg-config" (stringArray modules))
-                    ++ (if Array.isEmpty libraries then "" else line "libraries" (stringArray libraries))
+                    ++ list "pkg-config" modules
+                    ++ list "libraries" libraries
                     ++ (if subsystem == "console" then "" else line "subsystem" (quote subsystem))
+                    ++ list "include-directories" (Array.map Path.toPosixString flags.includeDirectories)
+                    ++ list "library-directories" (Array.map Path.toPosixString flags.libraryDirectories)
+                    ++ list "c-flags" flags.cFlags
+                    ++ list "cxx-flags" flags.cxxFlags
+                    ++ list "link-flags" flags.linkFlags
     in
     when outline is
         App app ->
@@ -1648,7 +1753,7 @@ toToml outline =
                             ""
                    )
                 ++ (if Array.isEmpty app.allowNewer then "" else line "allow-newer" (stringArray (Array.map PackageName.toString app.allowNewer)))
-                ++ native app.pkgConfig app.libraries app.subsystem
+                ++ native app.pkgConfig app.libraries app.subsystem app.nativeFlags
                 ++ dependencies app.dependencies
 
         Pkg pkg ->
@@ -1671,7 +1776,7 @@ toToml outline =
                                 "\n[modules.exposed]\n"
                                 groups
                    )
-                ++ native pkg.pkgConfig pkg.libraries "console"
+                ++ native pkg.pkgConfig pkg.libraries "console" pkg.nativeFlags
                 ++ dependencies pkg.dependencies
                 ++ (if Dict.isEmpty pkg.testDependencies then
                         ""
@@ -1778,6 +1883,7 @@ pkgJsonDecoder =
             , exposedModules = exposedModules
             , pkgConfig = []
             , libraries = []
+            , nativeFlags = noNativeFlags
             , gengVersion = gengVersion
             , dependencies = dependencies
             , sources = Dict.empty
